@@ -17,7 +17,7 @@ Optional mode="deep-reading" disables default topic/count advice, not the declar
 budget or original-overview checks. density_reason (top-level or per paper)
 records an exception to default density advice; overview_reason explains a
 necessary redraw-first fallback without removing overview/source checks.
-Warnings are for human decisions, never mechanical failure or proof of quality.
+Legacy advice remains optional. An invalid scientific spec fails independently of --strict.
 Top-level scope="paper-only" (default) disallows project_slides. Project scopes
 expect a recorded user request and a source for each project slide.
 Cross-paper comparison/synthesis is opt-in: record explicit user authorization
@@ -31,6 +31,7 @@ import json
 from pathlib import Path
 
 from paper_scope import is_cross_paper_slide
+from scientific_spec import audit_spec
 
 METHOD_TYPES = {"original-method", "method", "model"}
 REVIEW_TYPES = {"review", "perspective", "conceptual"}
@@ -55,7 +56,23 @@ def audit(data: dict) -> list[dict]:
     if not isinstance(papers, list) or (not papers and scope != "project-only"):
         warnings.append({"code": "missing_papers", "detail": "Expected a nonempty papers list unless scope is project-only."})
         papers = []
-    project_slides = data.get("project_slides", [])
+    deck_slides = data.get('slides', [])
+    by_id = {slide['id']: slide for slide in deck_slides if isinstance(slide, dict)
+             and isinstance(slide.get('id'), str)} if isinstance(deck_slides, list) else {}
+
+    def resolve(owner, default, label):
+        if 'slide_ids' not in owner:
+            return owner.get('slides', default)
+        keys = owner['slide_ids']
+        if (not isinstance(keys, list) or any(not isinstance(key, str) or key not in by_id for key in keys)
+                or len(set(keys)) != len(keys)):
+            warnings.append({'code': 'invalid_slide_references', 'detail': f'{label}: invalid or repeated slide_ids'})
+            return []
+        return [by_id[key] for key in keys]
+
+    project_slides = (resolve({'slide_ids': data['project_slide_ids']}, [], 'project')
+                      if 'project_slide_ids' in data else
+                      data.get('project_slides', deck_slides if scope == 'project-only' else []))
     if not isinstance(project_slides, list):
         warnings.append({"code": "invalid_project_slides", "detail": "project_slides must be a list."})
         project_slides = []
@@ -76,7 +93,8 @@ def audit(data: dict) -> list[dict]:
                 warnings.append({"code": "untraceable_project_evidence", "slide": i,
                                  "detail": "Every project progress page must identify a user-provided experiment/source; do not invent results."})
     comparison_authorized = data.get("cross_paper_comparison_authorized") is True
-    cross_paper_slides = data.get("cross_paper_slides", [])
+    cross_paper_slides = (resolve({'slide_ids': data['cross_paper_slide_ids']}, [], 'cross-paper')
+                          if 'cross_paper_slide_ids' in data else data.get('cross_paper_slides', []))
     if not isinstance(cross_paper_slides, list):
         warnings.append({"code": "invalid_cross_paper_slides", "detail": "cross_paper_slides must be a list."})
         cross_paper_slides = []
@@ -102,7 +120,7 @@ def audit(data: dict) -> list[dict]:
         if type(budget) is not int or budget <= 0:
             warnings.append({"paper": name, "code": "missing_or_invalid_budget", "detail": "Declare a positive integer budget, including covers."})
             budget = None
-        slides = paper.get("slides", [])
+        slides = resolve(paper, [], name)
         if not isinstance(slides, list) or not slides:
             warnings.append({"paper": name, "code": "missing_slides", "detail": "No slides list; convert slide_plan to the checker schema."})
             continue
@@ -125,7 +143,7 @@ def audit(data: dict) -> list[dict]:
                                      "detail": "Verify that the user requested project content."})
                 continue
             valid_slides.append((i, slide))
-        valid_papers.append(paper)
+        valid_papers.append(dict(paper, slides=slides))
         available = paper.get("available_original_overview")
         if paper_type in METHOD_TYPES:
             if not isinstance(available, bool):
@@ -167,6 +185,20 @@ def audit(data: dict) -> list[dict]:
         total = sum(len(p["slides"]) for p in valid_papers) + len(cross_paper_slides)
         if total > 11:
             warnings.append({"code": "multi_paper_density", "detail": f"{total} slides; consider the 9–11 slide starting budget or record density_reason for the larger scope."})
+    if 'slides' in data and isinstance(deck_slides, list):
+        assigned = [slide for paper in valid_papers for slide in paper['slides']]
+        assigned += project_slides + cross_paper_slides
+        if sorted(map(id, assigned)) != sorted(map(id, deck_slides)):
+            warnings.append({'code': 'unassigned_deck_slides',
+                             'detail': 'Assign every deck slide to a paper, the project, or an authorized comparison once.'})
+    scientific_slides = data.get('slides')
+    if scientific_slides is None:
+        scientific_slides = [slide for paper in valid_papers for slide in paper['slides']]
+        scientific_slides += project_slides + cross_paper_slides
+    try:
+        audit_spec(data, scientific_slides)
+    except (KeyError, TypeError, ValueError) as exc:
+        warnings.append({'code': 'invalid_scientific_spec', 'detail': str(exc)})
     return warnings
 
 
@@ -179,7 +211,8 @@ def main():
     problems = audit(data)
     print(json.dumps({"warning_count": len(problems), "warnings": problems},
                      ensure_ascii=False, indent=2))
-    return int(args.strict and bool(problems))
+    return int(any(p['code'] == 'invalid_scientific_spec' for p in problems)
+               or (args.strict and bool(problems)))
 
 
 if __name__ == "__main__":

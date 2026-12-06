@@ -1,0 +1,257 @@
+"""Validate the scientific records in an enriched storyboard or deck specification."""
+from decimal import Decimal, InvalidOperation
+import json
+import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def fields(record, keys, where):
+    require(isinstance(record, dict), f"{where}: expected an object")
+    for key in keys.split():
+        value = record.get(key)
+        require(isinstance(value, str) and value.strip(), f"{where}: missing {key}")
+
+
+def ids(values, available, where, required=True):
+    require(isinstance(values, list) and (values or not required), f"{where}: expected IDs")
+    for value in values:
+        require(isinstance(value, str) and value in available, f"{where}: unknown ID {value!r}")
+    require(len(set(values)) == len(values), f"{where}: repeated ID")
+
+
+def index(records, keys, where, required=False):
+    require(isinstance(records, list) and (records or not required), f"{where}: expected records")
+    result = {}
+    for record in records:
+        fields(record, f"id {keys}", where)
+        key = record["id"]
+        require(key not in result, f"{where}: duplicate ID {key!r}")
+        result[key] = record
+    return result
+
+
+def number(value, where):
+    try:
+        require(not isinstance(value, bool), f"{where}: expected a finite number")
+        result = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError(f"{where}: expected a finite number, got {value!r}") from exc
+    require(result.is_finite(), f"{where}: expected a finite number")
+    return result
+
+
+def result_data(experiment, where):
+    """Read raw metric values once and use them for all derived displays."""
+    metric = experiment.get("metric")
+    fields(metric, "name direction", where)
+    direction = metric["direction"]
+    require(direction in ("minimize", "maximize", "target_match"), f"{where}: invalid metric direction")
+    comparisons = index(experiment.get("comparisons"), "label role", where + " comparisons", True)
+    require(len({c['label'] for c in comparisons.values()}) == len(comparisons),
+            f'{where}: comparison labels must be distinct')
+    for comparison in comparisons.values():
+        if comparison["role"] != "proposed":
+            fields(comparison, "controlled_change", where + " comparison " + comparison["id"])
+    rows = index(experiment.get("results"), "", where + " results", True)
+    keys = list(comparisons)
+    values, targets, weights = [], [], []
+    aggregation = experiment.get("aggregation", "equal")
+    require(aggregation in ("equal", "weighted"), f"{where}: invalid aggregation")
+    for key, row in rows.items():
+        raw = row.get("values")
+        require(isinstance(raw, dict) and raw.keys() == comparisons.keys(), f"{where}/{key}: expected one value per comparison")
+        values.append([number(raw[method], f"{where}/{key}/{method}") for method in keys])
+        targets.append(number(row.get("target"), f"{where}/{key} target") if direction == "target_match" else None)
+        weights.append(number(row.get("weight"), f"{where}/{key} weight") if aggregation == "weighted" else Decimal(1))
+    require(all(weight > 0 for weight in weights), f"{where}: weights must be positive")
+    scores = [[abs(v - t) if t is not None else -v if direction == "maximize" else v for v in row]
+              for row, t in zip(values, targets)]
+    best = [{j for j, value in enumerate(row) if value == min(row)} for row in scores]
+    def mean(column):
+        return sum(v * w for v, w in zip(column, weights)) / sum(weights)
+
+    means = dict(zip(keys, map(mean, zip(*values))))
+    mean_errors = dict(zip(keys, map(mean, zip(*scores)))) if direction == "target_match" else {}
+    derived = []
+    for claim in experiment.get("derived", []):
+        fields(claim, "kind method", where + " derived")
+        ids([claim["method"]], comparisons, where + " derived method")
+        kind, method = claim["kind"], claim["method"]
+        if kind == "mean":
+            actual = means[method]
+        elif kind == "best_rows":
+            actual = sum(keys.index(method) in winners for winners in best)
+        else:
+            baseline = claim.get("baseline")
+            ids([baseline], comparisons, where + " derived baseline")
+            before, after = means[baseline], means[method]
+            if direction == "target_match":
+                before, after = mean_errors[baseline], mean_errors[method]
+            change = after - before if direction == "maximize" else before - after
+            require(kind in ("relative_improvement", "difference"), f"{where}: unknown derived kind {kind!r}")
+            if kind == "relative_improvement":
+                require(before > 0, f"{where}: relative improvement requires a positive baseline")
+            actual = change / before if kind == "relative_improvement" else change
+        if "expected" in claim:
+            expected = number(claim["expected"], where + " expected value")
+            tolerance = number(claim.get("tolerance", 0), where + " tolerance")
+            require(tolerance >= 0 and abs(actual - expected) <= tolerance,
+                    f"{where}: {kind} for {method} is {actual}, expected {expected} (±{tolerance})")
+        derived.append((claim, actual))
+    return keys, list(rows), values, targets, best, means, derived
+
+
+def audit_spec(spec, slides):
+    """The opt-in research block is shared by the builder and storyboard checker."""
+    require(isinstance(slides, list), 'slides: expected a list')
+    research = spec.get("research")
+    scientific = [(i, s) for i, s in enumerate(slides, 1) if isinstance(s, dict)
+                  and (s.get("layout") in ("mechanism", "architecture", "training", "experiment")
+                       or "science" in s)]
+    if research is None and not scientific:
+        return
+    require(isinstance(research, dict), "research: expected an object for scientific slides")
+    evidence = index(research.get("evidence", []), "source", "evidence", True)
+    modules = index(research.get("modules", []), "label", "modules")
+    tasks = index(research.get("tasks", []), "target input output checkpoint_id claim_scope", "tasks")
+    experiments = index(research.get("experiments", []), "question dataset split training_inputs test_inputs target checkpoint_id claim_scope", "experiments")
+    for key, task in tasks.items():
+        ids(task.get("module_ids"), modules, f"task {key} modules")
+        ids(task.get("training_evidence_ids"), evidence, f"task {key} training sources")
+    for key, experiment in experiments.items():
+        where = f"experiment {key}"
+        ids(experiment.get("evidence_ids"), evidence, where + " sources")
+        task_id = experiment.get("task_id")
+        if task_id is not None:
+            ids([task_id], tasks, where + " task")
+            require(experiment["checkpoint_id"] == tasks[task_id]["checkpoint_id"],
+                    f"{where}: checkpoint differs from task {task_id}; identify independent prototypes separately")
+        result_data(experiment, where)
+        steps = experiment.get('protocol', [])
+        require(isinstance(steps, list) and all(isinstance(step, str) and step.strip() for step in steps),
+                f'{where}: protocol must contain step labels in chronological order')
+
+    stages = {}
+    for i, slide in scientific:
+        if slide.get("layout") == "training":
+            require(isinstance(slide.get('stages'), list) and 1 <= len(slide['stages']) <= 5,
+                    f'slide {i}: expected 1–5 training stages')
+            for key, stage in index(slide.get("stages"), "label data supervision updates frozen", f"slide {i} stages", True).items():
+                require(key not in stages, f"slide {i}: repeated stage {key}")
+                parents = stage.get("inherits", [])
+                ids(parents, stages, f"stage {key} inherits", False)
+                ids(stage.get("module_ids"), modules, f"stage {key} modules")
+                ids(stage.get("evidence_ids"), evidence, f"stage {key} sources")
+                stages[key] = stage
+    slide_positions = {slide['id']: i for i, slide in enumerate(slides, 1)
+                       if isinstance(slide, dict) and isinstance(slide.get('id'), str)}
+    seen = set()
+    for i, slide in scientific:
+        where = f"slide {i}"
+        fields(slide, "id", where)
+        require(slide["id"] not in seen, f"{where}: repeated slide ID {slide['id']}")
+        seen.add(slide["id"])
+        science = slide.get("science")
+        fields(science, "question takeaway", where + " science")
+        prerequisites = science.get('prerequisites', [])
+        require(isinstance(prerequisites, list) and all(isinstance(item, str) and item.strip() for item in prerequisites),
+                f'{where}: prerequisites must be a list of short descriptions')
+        if 'next_slide' in science:
+            ids([science['next_slide']], slide_positions, where + ' next slide')
+            require(slide_positions[science['next_slide']] > i, f'{where}: next_slide must be later in the deck')
+        ids(science.get("evidence_ids"), evidence, where + " science sources")
+        ids(science.get("task_ids", []), tasks, where + " tasks", False)
+        layout = slide.get("layout")
+        if layout in ("mechanism", "architecture"):
+            validate_graph(slide, modules, where)
+            if science.get("task_ids"):
+                used = {node.get("module_id") for node in slide["nodes"]}
+                for task_id in science["task_ids"]:
+                    require(set(tasks[task_id]["module_ids"]) <= used,
+                            f"{where}: diagram does not identify all modules for task {task_id}")
+        elif layout == "training":
+            used = {module for stage in slide["stages"] for module in stage["module_ids"]}
+            for task_id in science.get("task_ids", []):
+                require(set(tasks[task_id]["module_ids"]) <= used,
+                        f"{where}: stages do not identify all modules for task {task_id}")
+        elif layout == "experiment":
+            panels = slide.get("panels")
+            require(isinstance(panels, list) and 1 <= len(panels) <= 2, f"{where}: expected 1–2 panels")
+            for panel in panels:
+                fields(panel, "experiment_id view", where + " panel")
+                ids([panel["experiment_id"]], experiments, where + " panel experiment")
+                exp = experiments[panel["experiment_id"]]
+                require(not exp.get("task_id") or exp["task_id"] in science.get("task_ids", []),
+                        f"{where}: panel references an experiment outside its slide tasks")
+                require(panel["view"] in ("table", "bars"), f"{where}: use a table or bars panel")
+                precision = panel.get("precision", 3)
+                require(type(precision) is int and 0 <= precision <= 8, f"{where}: precision must be 0–8")
+                require(panel["view"] != "bars" or exp["metric"]["direction"] != "target_match",
+                        f"{where}: use a table to show each observed target beside its predictions")
+
+
+def validate_graph(slide, modules, where):
+    nodes = index(slide.get("nodes"), "label", where + " nodes", True)
+    edges = slide.get("edges")
+    require(isinstance(edges, list) and bool(edges), f"{where}: missing diagram edges")
+    positions = set()
+    for key, node in nodes.items():
+        row, col = node.get("row"), node.get("col")
+        require(type(row) is int and 0 <= row <= 2 and type(col) is int and 0 <= col <= 4,
+                f"{where}/{key}: use row 0–2 and col 0–4")
+        require((row, col) not in positions, f"{where}/{key}: occupied grid position")
+        positions.add((row, col))
+        require(node.get("kind", "operation") in ("input", "operation", "output"),
+                f"{where}/{key}: invalid node kind")
+        if "module_id" in node:
+            ids([node["module_id"]], modules, where + " module")
+    used = set()
+    flow_inputs, flow_outputs = set(), set()
+    for edge in edges:
+        fields(edge, "from to", where + " edge")
+        ids([edge["from"], edge["to"]], nodes, where + " edge endpoints")
+        require(edge.get("kind", "flow") in ("flow", "supervision", "feedback"), f"{where}: invalid edge kind")
+        if edge.get("kind", "flow") == "flow":
+            require(nodes[edge["from"]]["col"] < nodes[edge["to"]]["col"], f"{where}: data flow must advance a column")
+            flow_inputs.add(edge["from"])
+            flow_outputs.add(edge["to"])
+        require(edge['from'] != edge['to'], f'{where}: place the feedback target in a separate node')
+        used.update((edge["from"], edge["to"]))
+    require(used == nodes.keys(), f"{where}: disconnected diagram node")
+    starts = {k for k in flow_inputs - flow_outputs if nodes[k].get('kind') == 'input'}
+    reached = set(starts)
+    for column in sorted({node['col'] for node in nodes.values()}):
+        reached.update(edge['to'] for edge in edges if edge.get('kind', 'flow') == 'flow'
+                       and edge['from'] in reached and nodes[edge['from']]['col'] == column)
+    require(any(nodes[k].get('kind') == 'output' for k in reached - flow_inputs),
+            f'{where}: diagram needs a data path from input to output')
+    formula = slide.get("formula")
+    if formula is not None:
+        fields(formula, "text note", where + " formula")
+        symbols = index(formula.get("symbols"), "meaning", where + " symbols", True)
+        require(all(symbol in formula["text"] for symbol in symbols),
+                f"{where}: a declared symbol does not appear in the equation")
+
+
+def main(argv):
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("spec", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        spec = json.loads(args.spec.read_text(encoding="utf-8"))
+        audit_spec(spec, spec["slides"])
+    except (KeyError, TypeError, ValueError) as exc:
+        parser.exit(1, f"Scientific spec: {exc}\n")
+    print("Scientific specification checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

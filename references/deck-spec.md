@@ -1,15 +1,15 @@
 # 构建脚本规格：`scripts/build_deck.py`
 
-组会精讲先按 [journal-club-density-and-figures.md](journal-club-density-and-figures.md) 决定整套页数预算、每篇主次和原文总图的放置；五种布局不是固定的讲解顺序。论文原始模型图优先用大图版式展示，再展开机制。出处、改绘和示意性质保留在简短图注，不用制作过程说明充当标题。
+组会精讲先按 [journal-club-density-and-figures.md](journal-club-density-and-figures.md) 决定整套页数预算、每篇主次和原文总图的放置；布局按讲解需要组合。论文原始模型图优先用大图版式展示，再展开机制。出处、改绘和示意性质保留在简短图注，不用制作过程说明充当标题。
 
-规格是一个 UTF-8 JSON 文件，放在 `OUT/work/deck.json`。**只适用于当前五种通用版式；如果不能充分展示领域发展、完整模型结构或可读实验图，应该扩展或改用自定义布局，而不是强行塞满三个固定栏位。** 字段字数是排版建议；压缩导致难懂时应拆页。页面文案先按 [chinese-paper-explanation.md](chinese-paper-explanation.md) 完成人工复写。相对路径（首页、图片、输出）都相对规格文件所在目录解析。
+规格是一个 UTF-8 JSON 文件，放在 `OUT/work/deck.json`。支持通用版式和科研结构化版式。内容超出布局能力时使用定制可编辑页。 字段字数是排版建议；压缩导致难懂时应拆页。页面文案先按 [chinese-paper-explanation.md](chinese-paper-explanation.md) 完成人工复写。相对路径（首页、图片、输出）都相对规格文件所在目录解析。
 
 ```text
 python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json"            # 输出到规格里的 output
 python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" -o "OUT/主题-完成版.pptx"
 ```
 
-脚本打印实际使用的字体和 `WARNING`。警告只有两类：首页缺失，或某块文字在 13 pt 下仍放不下。后者按提示删减那一块再重建，不要改脚本去放宽字号下限。脚本不能代替渲染检查。
+构建命令可加 `--strict-layout`。存在首页、折行、内容溢出或版面不足警告时返回非零并停止保存。先压缩重复内容、调整布局或拆页，再实际渲染复查。
 
 完整可运行的例子：[examples/flow-matching/spec.json](../examples/flow-matching/spec.json)。
 
@@ -93,9 +93,48 @@ python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" -o "OUT/主题-完
 | `points[]` | 2–3 条，各 ≤ 50 | 每条以 `**结论词**：` 开头，对应一条创新 |
 | `boundary` | 70 | 结论成立的边界或未验证的解释 |
 
-## 扩展
+## 科研语义规格与可编辑版式
 
-五种版式不够时，在 Python 里复用同一套页面框架和组件，不另起配色与字体：
+参考 [五页合成示例](../examples/scientific-workflow/spec.json)。`deck.json` 可作为唯一规格。保留旧版布局和命令。新增布局使用 `research` 记录来源和证据，使用 `slides[].science` 记录听众问题及页面证据；图形节点、训练卡片、协议和结果视图复用相同的记录。简单页可只用原有字段。
+
+### 来源、任务和实验
+
+| 记录 | 必需字段与引用 |
+| --- | --- |
+| `research.evidence[]` | `id`、`source`，写出论文版本及图、表、公式，或项目提交、报告、运行记录的定位 |
+| `research.modules[]` | `id`、`label`，用于架构和训练的共同标识 |
+| `research.tasks[]` | `id`、`target`、`input`、`output`、`checkpoint_id`、`claim_scope`、`module_ids`、`training_evidence_ids` |
+| `research.experiments[]` | `id`、`question`、`dataset`、`split`、`training_inputs`、`test_inputs`、`target`、`checkpoint_id`、`claim_scope`、`evidence_ids`、`metric`、`comparisons`、`results`；可用 `task_id` 指向同一检查点上的任务 |
+| `slides[]` | 新版式页填 `id`、`layout`、`title`、`science.question`、`science.takeaway`、`science.evidence_ids`；按需要记录 `science.task_ids`、`science.prerequisites`、`science.next_slide`（后续页 ID）与本页 `boundary`。页脚默认从证据来源合并，`source` 可覆盖为精简出处 |
+
+架构、训练与实验使用稳定 ID 回指相同对象。独立原型用独立的任务或实验记录并标明其检查点。每个实验写清划分单位与留出方式，以及推理时可见的输入。解释同配置对照和消融各改变了什么，指出项目数据与论文证据的出处。
+
+`metric` 含 `name`（必要时含单位）和 `direction`（`minimize`、`maximize`、`target_match`）。`comparisons[]` 使用 `id`、`label`、`role`（如 `proposed`、`matched_baseline`、`ablation`），每个对照填 `controlled_change`。每行 `results[]` 写 `id`（数据集/队列显示名）、`values`（方法 ID 到原始数值的映射），`target_match` 每行另填实测 `target`。使用数值或十进制字符串保存源精度。等权均值默认开启，指定 `aggregation: "weighted"` 时每行注明正权重 `weight`。可选 `protocol` 保存按顺序显示的步骤短语。
+
+用 `derived[]` 声明 `kind`、`method` 及显示 `label`。支持 `mean`、`best_rows`（原始精度并列均计入）、`difference`（按指标方向计算的改进差值，沿用源单位）、`relative_improvement`（以正数基线为分母，两组均值的相对改进）。后两种填写 `baseline`，`target_match` 以对实测值的平均绝对误差计算改进。可填 `expected` 和 `tolerance` 与已核实的参考数值比对，相对改进用比例表示。百分点差用百分点标签和对应的源单位。结论数字引用这些结果，并人工核对写入标题和自由文案的数字。
+
+### 新增布局
+
+| 布局 | 可编辑内容与使用场景 |
+| --- | --- |
+| `mechanism` / `architecture` | 网格节点、分支箭头、语义图例。节点填 `id`、`label`、`row`（0–2）、`col`（0–4），可填 `detail`、`kind`（`input`、`operation`、`output`）和 `module_id`。边填 `from`、`to` 和 `kind`（`flow`、`supervision`、`feedback`）。数据流从左到右。安排分支时为长连线留出空格，必要时逐线改用自定义图。 |
+| `mechanism` / `architecture` 的 `formula` | `text` 采用 Unicode 和上下标标记，`note` 说明数学作用，`symbols[]` 用 `id` 和 `meaning` 声明变量。脚本检查已声明符号是否出现，逐项回查公式及全部重要符号。分式、积分和矩阵可用经实际渲染验证的原生 PowerPoint 数学对象，或使用可读的矢量公式并标明编辑限制。 |
+| `training` | 1–5 个 `stages[]`，每阶段填 `id`、`label`、`data`、`supervision`、`updates`、`frozen`、`module_ids`、`evidence_ids`。用 `inherits` 引用前置阶段。区分独立训练与参数继承。 |
+| `experiment` | `panels[]` 包含 1–2 个 `experiment_id` 和 `view`（`table`、`bars`），可选 `heading`、`precision`、`show_derived`。同一实验可以并列汇总条形图和逐数据集表，也可各放一项互补实验及其独立协议。表格原生可编辑，按原始值标出每行最优预测，实测目标单列。条形图从零基线度量长度，显示均值并保留嵌入数据。 |
+
+### 构建前检查
+
+```text
+python scripts/scientific_spec.py work/deck.json
+python scripts/check_storyboard.py work/deck.json
+python scripts/build_deck.py work/deck.json --strict-layout
+```
+
+在同一份规格中提供故事板分组时，使用 `papers[].slide_ids`、`project_slide_ids` 和授权后使用的 `cross_paper_slide_ids` 指向顶层页面 ID。纯项目模式默认使用顶层页面，项目页填 `source` 便于范围检查。论文页填 `purpose`，原文总图填 `visual` 和 `source`，单项实验取舍可记录 `experiment_id`。兼容原有嵌套故事板。详见 [组会规范](journal-club-density-and-figures.md)。
+
+## 自定义布局
+
+在 Python 里复用同一套页面框架、配色和字体。
 
 ```python
 import sys

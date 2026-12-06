@@ -20,6 +20,7 @@ import re
 from pptx import Presentation
 
 from paper_scope import is_cross_paper_label
+from slide_preservation import check_preservation, page_map, page_set
 
 
 PAPER_FIGURE_REF = re.compile(r"(?:Fig(?:ure)?\.?\s*)(\d+[a-z]?)", re.I)
@@ -187,7 +188,15 @@ def main(argv=None):
     p.add_argument("--allow-cross-paper-comparison", action="store_true",
                    help="Use only when the user explicitly requests cross-paper comparison or synthesis.")
     p.add_argument("--output", type=Path)
+    p.add_argument('--strict-preservation', action='store_true')
+    p.add_argument('--allowed-pages', type=page_set, help='baseline page numbers allowed to change, e.g. 14,15')
+    p.add_argument('--allowed-new-pages', type=page_set, help='inserted page numbers in the revised deck')
+    p.add_argument('--page-map', type=page_map, help='explicit OLD:NEW pairs for every protected page')
+    p.add_argument('--render-dirs', nargs=2, type=Path, metavar=('BASELINE_RENDER', 'REVISED_RENDER'))
     args = p.parse_args(argv)
+    preservation_options = any((args.allowed_pages, args.allowed_new_pages, args.page_map, args.render_dirs))
+    if (args.strict_preservation and not args.baseline) or (preservation_options and not args.strict_preservation):
+        p.error('strict preservation requires --baseline and --strict-preservation')
     new = Presentation(args.deck)
     report = {"deck": str(args.deck), "slide_count": len(new.slides), "scope": args.scope,
               "limitations": "Candidates use editable text, including group text and table cells; image text, charts and SmartArt are not read. Missing editable labels may still exist inside images. No candidate is an automatic failure or proof of scientific accuracy.",
@@ -195,6 +204,13 @@ def main(argv=None):
               + check_cross_paper_scope(new, args.allow_cross_paper_comparison)}
     if args.baseline:
         report["revision_comparison"] = compare_decks(args.baseline, args.deck)
+    if args.strict_preservation:
+        try:
+            report['preservation'] = check_preservation(
+                args.baseline, args.deck, args.allowed_pages or set(), mapping=args.page_map,
+                added=args.allowed_new_pages, renders=args.render_dirs)
+        except (KeyError, OSError, ValueError) as exc:
+            p.exit(1, f'Preservation check: {exc}\n')
     output = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -202,7 +218,7 @@ def main(argv=None):
         print(f"Review candidates: {len(report['content_review_candidates'])}; report: {args.output}")
     else:
         print(output)
-    return 0
+    return int(not report.get('preservation', {}).get('passed', True))
 
 
 if __name__ == "__main__":

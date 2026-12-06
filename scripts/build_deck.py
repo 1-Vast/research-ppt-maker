@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Build a paper-explanation deck in the ivory-and-clay house style from a JSON spec.
 
-Layouts: cover, background, method, innovation, evidence (see
-references/deck-spec.md). Text is measured with the installed fonts so blocks
+Layouts and scientific data fields are documented in references/deck-spec.md. Text is measured with the installed fonts so blocks
 stack instead of overlapping; text that still does not fit is shrunk to a floor
 size and reported. The deck still needs full rendering and visual review.
 """
@@ -21,10 +20,13 @@ from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_TICK_MARK
+from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
+
+from scientific_spec import audit_spec, result_data
 
 W, H = 13.333, 7.5            # 16:9 canvas in inches
 MX = 0.65                     # side margin
@@ -64,6 +66,14 @@ LABELS = {
                gap='Open problem', question='This paper asks', approach='This paper proposes', idea='Core idea', first_page='First page',
                innov='Change', before='Before', after='This paper', why='Why it helps', boundary='Limits'),
 }
+
+for labels, names in zip(LABELS.values(), (
+    ('核心机制', '模型架构', '分阶段训练', '实验结果'),
+    ('Mechanism', 'Architecture', 'Training stages', 'Experiments'),
+)):
+    for key, name in zip(('mechanism', 'architecture', 'training', 'experiment'), names):
+        labels[key] = labels['q_' + key] = name
+
 
 BOLD = re.compile(r'\*\*(.+?)\*\*')
 INLINE = re.compile(r'_\{(.+?)\}|\^\{(.+?)\}|~\{(.+?)\}')
@@ -252,6 +262,8 @@ class Deck:
             size -= 0.5
         if h > max_h + 0.01:
             self.warn(f'{label} needs {h:.2f} in but has {max_h:.2f} in at {size} pt')
+        if not unbroken:
+            self.warn(f'{label} still wraps a manually broken line at {size} pt')
         return size, h
 
     def largest(self, measures, size, avail, label, floor=FLOOR) -> float:
@@ -281,10 +293,12 @@ class Deck:
             shape.line.fill.background()
         return shape
 
-    def line(self, slide, x1, y1, x2, y2, color='hair', lw=0.75, head=False):
+    def line(self, slide, x1, y1, x2, y2, color='hair', lw=0.75, head=False, dash=None):
         conn = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1), Inches(x2), Inches(y2))
         strip_style(conn)
         conn.line.color.rgb, conn.line.width = rgb(color), Pt(lw)
+        if dash is not None:
+            conn.line.dash_style = dash
         if head:
             etree.SubElement(conn.line._get_or_add_ln(), qn('a:tailEnd'), type='triangle', w='med', len='med')
         return conn
@@ -640,7 +654,7 @@ class Deck:
                 cell.margin_left = cell.margin_right = Inches(0.1)
                 cell.margin_top = cell.margin_bottom = Inches(0.02)
                 cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-                lit = i > 0 and i - 1 == hot
+                lit = i > 0 and (i - 1 == hot or (i - 1, j) in spec.get('highlight_cells', ()))
                 tc_pr = cell._tc.get_or_add_tcPr()
                 rules = {'T': ('ink', 1.25) if i == 0 else None,  # booktabs: top, mid and bottom rules
                          'B': ('ink', 1.25) if i == last else ('ink2', 0.75) if i == 0 else ('hair', 0.5)}
@@ -686,6 +700,10 @@ class Deck:
         axis = chart.category_axis
         axis.reverse_order, axis.major_tick_mark = True, XL_TICK_MARK.NONE
         axis.format.line.color.rgb = rgb('hair')
+        if spec.get('zero_origin'):
+            chart.value_axis.minimum_scale = min(0.0, min(spec['values']))
+            chart.value_axis.maximum_scale = max(0.0, max(spec['values'])) + max(
+                0.01, max(abs(v) for v in spec['values']) * 0.16)
         chart.value_axis.visible = False
         chart.value_axis.has_major_gridlines = False
         chart.font.size, chart.font.color.rgb = Pt(13), rgb('ink2')
@@ -741,18 +759,242 @@ class Deck:
 
         column(self.largest(column, self.preferred_size(15), BOTTOM - top, 'evidence column'), True)
 
+    def _science_frame(self, sd, layout):
+        slide = self.new_slide()
+        science = sd['science']
+        if 'source' not in sd:
+            sources = {e['id']: e['source'] for e in self.spec['research']['evidence']}
+            source_ids = list(science['evidence_ids'])
+            if layout == 'training':
+                source_ids.extend(e for stage in sd['stages'] for e in stage['evidence_ids'])
+            if layout == 'experiment':
+                selected = {panel['experiment_id'] for panel in sd['panels']}
+                source_ids.extend(e for exp in self.spec['research']['experiments']
+                                  if exp['id'] in selected for e in exp['evidence_ids'])
+            source_ids = dict.fromkeys(source_ids)
+            sd = dict(sd, source=' · '.join(sources[k] for k in source_ids))
+        top = self.chrome(slide, sd, layout)
+        w = W - 2 * MX
+        lead = sd.get('lede', science['takeaway'])
+        size, h = self.fit(lead, w, 0.57, 16, FLOOR, 'scientific lead')
+        self.text(slide, MX, top - 0.12, w, lead, size)
+        bottom = BOTTOM
+        if sd.get('boundary'):
+            size, h_note = self.fit(sd['boundary'], w, 0.47, 13, FLOOR, 'scope note')
+            bottom -= h_note + 0.17
+            self.text(slide, MX, bottom + 0.17, w, sd['boundary'], size, color='muted')
+        return slide, top + h + 0.02, bottom, w
+
+    def mechanism(self, sd):
+        self._graph(sd, 'mechanism')
+
+    def architecture(self, sd):
+        self._graph(sd, 'architecture')
+
+    def _graph(self, sd, layout):
+        slide, top, bottom, w = self._science_frame(sd, layout)
+        nodes = sd['nodes']
+        english = self.spec.get('lang') == 'en'
+        kinds = {
+            'flow': ('slate', 'Data flow' if english else '数据流', None),
+            'supervision': ('clay_deep', 'Supervision' if english else '训练监督', MSO_LINE_DASH_STYLE.DASH),
+            'feedback': ('olive', 'Feedback' if english else '状态反馈', MSO_LINE_DASH_STYLE.DASH_DOT),
+        }
+        x = MX
+        for kind, (color, label, dash) in kinds.items():
+            if any(edge.get('kind', 'flow') == kind for edge in sd['edges']):
+                self.line(slide, x, bottom - 0.16, x + 0.25, bottom - 0.16, color, 1.3, head=True, dash=dash)
+                self.text(slide, x + 0.32, bottom - 0.29, 1.65, label, 13, color=color)
+                x += 2.1
+        bottom -= 0.37
+        formula, formula_h = None, 0
+        if sd.get('formula'):
+            spec = sd['formula']
+            legend = '   '.join(f"{s['id']} · {s['meaning']}" for s in spec['symbols'])
+            formula = dict(spec, note=spec['note'] + '\n' + legend)
+            formula_h = self._formula(slide, formula, MX, 0, w)
+            bottom -= formula_h + 0.25
+
+        rows, cols = sorted({n['row'] for n in nodes}), sorted({n['col'] for n in nodes})
+        dx, dy = 0.33, 0.29
+        cell_w = (w - dx * (len(cols) - 1)) / len(cols)
+        cell_h = min(1.50, (bottom - top - dy * (len(rows) - 1)) / len(rows))
+        if cell_h <= 0.35:
+            self.warn('diagram has no room for its nodes')
+            return
+        if formula:
+            formula_top = top + len(rows) * cell_h + (len(rows) - 1) * dy + 0.25
+            self._formula(slide, formula, MX, formula_top, w, draw=True)
+        positions = {
+            n['id']: (MX + cols.index(n['col']) * (cell_w + dx),
+                      top + rows.index(n['row']) * (cell_h + dy))
+            for n in nodes
+        }
+        for edge in sd['edges']:
+            kind = edge.get('kind', 'flow')
+            color, _, dash = kinds[kind]
+            x1, y1 = positions[edge['from']]
+            x2, y2 = positions[edge['to']]
+            if x1 == x2:
+                y1, y2 = (y1 + cell_h, y2) if y1 < y2 else (y1, y2 + cell_h)
+                self.line(slide, x1 + cell_w / 2, y1, x2 + cell_w / 2, y2, color, 1.25, head=True, dash=dash)
+            else:
+                x1, x2 = (x1 + cell_w, x2) if x1 < x2 else (x1, x2 + cell_w)
+                mid = (x1 + x2) / 2
+                y1, y2 = y1 + cell_h / 2, y2 + cell_h / 2
+                if y1 == y2:
+                    self.line(slide, x1, y1, x2, y2, color, 1.25, head=True, dash=dash)
+                else:
+                    self.line(slide, x1, y1, mid, y1, color, 1.25, dash=dash)
+                    self.line(slide, mid, y1, mid, y2, color, 1.25, dash=dash)
+                    self.line(slide, mid, y2, x2, y2, color, 1.25, head=True, dash=dash)
+        for node in nodes:
+            x, y = positions[node['id']]
+            color = {'input': 'white', 'operation': 'panel', 'output': 'clay_tint'}[node.get('kind', 'operation')]
+            self.rect(slide, x, y, cell_w, cell_h, fill=color, line='hair')
+            detail = node.get('detail', '')
+            content = [f"**{node['label']}**"] + ([detail] if detail else [])
+            size, h = self.fit(content, cell_w - 0.24, cell_h - 0.17, 15, FLOOR, node['id'], gap=0.18)
+            self.text(slide, x + 0.12, y + max(0.08, (cell_h - h) / 2), cell_w - 0.24,
+                      content, size, gap=0.18, align='c')
+
+    def training(self, sd):
+        slide, top, bottom, w = self._science_frame(sd, 'training')
+        if self.spec.get('lang') == 'en':
+            labels = ('Data', 'Supervision', 'Updates', 'Frozen', 'Inherits')
+        else:
+            labels = ('数据', '监督', '更新', '冻结', '继承')
+        stage_names = {stage['id']: stage['label'] for page in self.spec['slides']
+                       if page.get('layout') == 'training' for stage in page['stages']}
+        stages = sd['stages']
+        cw = (w - 0.25 * (len(stages) - 1)) / len(stages)
+        cards = []
+        for stage in stages:
+            items = [stage[key] for key in ('data', 'supervision', 'updates', 'frozen')]
+            inherits = stage.get('inherits', [])
+            if inherits:
+                items.append(' / '.join(stage_names[key] for key in inherits))
+            content = [f"**{stage['label']}**"] + [f'**{label}**  {item}' for label, item in zip(labels, items)]
+            size, h = self.fit(content, cw - 0.32, bottom - top - 0.60, 15, FLOOR, stage['id'], gap=0.32)
+            cards.append((content, size, h))
+        card_h = max(h for _, _, h in cards) + 0.60
+        for i, (stage, (content, size, _)) in enumerate(zip(stages, cards)):
+            x = MX + i * (cw + 0.25)
+            self.rect(slide, x, top, cw, card_h, fill='panel', line='hair')
+            self.text(slide, x + 0.16, top + 0.26, cw - 0.32, content, size, gap=0.32)
+            if i and stages[i - 1]['id'] in stage.get('inherits', []):
+                mid = top + card_h / 2
+                self.line(slide, x - 0.25, mid, x, mid, 'olive', 1.25, head=True)
+
+    def experiment(self, sd):
+        slide, top, bottom, w = self._science_frame(sd, 'experiment')
+        experiments = {e['id']: e for e in self.spec['research']['experiments']}
+        gap = 0.31
+        panels = sd['panels']
+        pw = (w - gap * (len(panels) - 1)) / len(panels)
+        experiment_ids = {p['experiment_id'] for p in panels}
+        if len(experiment_ids) == 1:
+            common = experiments[panels[0]['experiment_id']]
+            steps = common.get('protocol', [])
+            if steps:
+                timeline = '    →    '.join(steps)
+                size, height = self.fit(timeline, w - 0.30, 0.50, 14, FLOOR, 'experiment timeline')
+                self.rect(slide, MX, top, w, height + 0.20, fill='panel')
+                self.text(slide, MX + 0.15, top + 0.10, w - 0.30, timeline, size, align='c')
+                top += height + 0.37
+        english = self.spec.get('lang') == 'en'
+        for i, panel in enumerate(panels):
+            exp = experiments[panel['experiment_id']]
+            keys, names, values, targets, best, means, derived = result_data(exp, exp['id'])
+            metric = exp['metric']
+            direction = {'minimize': '↓', 'maximize': '↑',
+                         'target_match': 'closer to observed' if english else '接近实测'}[metric['direction']]
+            precision = panel.get('precision', 3)
+            fmt = f'.{precision}f'
+            x = MX + i * (pw + gap)
+            head = panel.get('heading', exp['question'])
+            protocol = [f'**{head}**', f"{exp['dataset']} · {exp['split']}",
+                        ('Train  ' if english else '训练  ') + exp['training_inputs'],
+                        ('Test  ' if english else '测试  ') + exp['test_inputs'] + ' → ' + exp['target']]
+            if i == 0 or exp['id'] != panels[i - 1]['experiment_id']:
+                protocol.extend(f"{c['label']} · {c['controlled_change']}" for c in exp['comparisons']
+                                if 'controlled_change' in c)
+            else:
+                protocol = [f'**{head}**']
+            if len(experiment_ids) > 1 and exp.get('protocol'):
+                protocol.append(' → '.join(exp['protocol']))
+            aggregation = ''
+            if panel['view'] == 'bars':
+                weighted = exp.get('aggregation') == 'weighted'
+                aggregation = (' · weighted mean' if weighted else ' · row mean') if english else (
+                    ' · 加权均值' if weighted else ' · 等权均值')
+            protocol.append(f"{metric['name']}  {direction}{aggregation}")
+            size, h = self.fit(protocol, pw - 0.28, (bottom - top) * 0.59, 14, FLOOR, exp['id'], gap=0.11)
+            self.rect(slide, x, top, pw, bottom - top, fill='white', line='hair')
+            self.text(slide, x + 0.14, top + 0.10, pw - 0.28, protocol, size, gap=0.11)
+            y = top + h + 0.21
+            if panel.get('show_derived') and derived:
+                labels = {c['id']: c['label'] for c in exp['comparisons']}
+                lines = []
+                for claim, value in derived:
+                    kind = claim['kind']
+                    rendered = format(value, '.1%') if kind == 'relative_improvement' else format(value, fmt)
+                    if kind == 'best_rows':
+                        rendered = f'{value}/{len(names)}'
+                    label = claim.get('label', labels[claim['method']] + ' · ' + kind)
+                    lines.append(f'{label}  {rendered}')
+                size, sh = self.fit(lines, pw - 0.28, 0.77, 13, FLOOR, 'derived metrics', gap=0.10)
+                self.text(slide, x + 0.14, bottom - sh - 0.10, pw - 0.28, lines, size, gap=0.10)
+            else:
+                sh = 0
+            room = bottom - 0.17 - sh - y
+            if room < 0.7:
+                self.warn(f"{exp['id']} has no room for its result exhibit")
+                continue
+            if panel['view'] == 'bars':
+                proposed = next((c['label'] for c in exp['comparisons'] if c['role'] == 'proposed'), None)
+                chart = dict(categories=[c['label'] for c in exp['comparisons']],
+                             values=[float(means[k]) for k in keys], highlight=proposed,
+                             series=metric['name'], number_format='0' + ('.' + '0' * precision if precision else ''),
+                             zero_origin=True)
+                self._chart(slide, chart, x + 0.14, y, pw - 0.28, room)
+            else:
+                columns = [panel.get('row_header', 'Dataset' if english else '数据集')] + [
+                    c['label'] for c in exp['comparisons']]
+                rows = [[name] + [format(v, fmt) for v in row] for name, row in zip(names, values)]
+                if metric['direction'] == 'target_match':
+                    columns.append('Observed' if english else '实测')
+                    for row, target in zip(rows, targets):
+                        row.append(format(target, fmt))
+                cells = {(r, c + 1) for r, winners in enumerate(best) for c in winners}
+                rh = min(0.49, room / (len(rows) + 1))
+                if rh < 0.35:
+                    self.warn(f"{exp['id']} result rows are too dense")
+                widths = [2.2] + [1] * (len(columns) - 1)
+                for j, column in enumerate(columns):
+                    cell_w = (pw - 0.28) * widths[j] / sum(widths) - 0.14
+                    if any(self.lines(str(value), 'sans', 13, cell_w) > 1
+                           for value in [column] + [row[j] for row in rows]):
+                        self.warn(f'{exp["id"]} table column {column!r} needs wider cells or shorter labels')
+                self._table(slide, dict(columns=columns, rows=rows, highlight_cells=cells),
+                            x + 0.14, y, pw - 0.28, rh)
+
     # ---------- build ----------
-    def build(self, out: Path) -> None:
+    def build(self, out: Path, *, strict_layout=False) -> None:
         slides = self.spec['slides']
+        audit_spec(self.spec, slides)
         for i, sd in enumerate(slides):
             layout = sd.get('layout')
-            if layout not in ('cover', 'background', 'method', 'innovation', 'evidence'):
+            if layout not in ('cover', 'background', 'method', 'innovation', 'evidence',
+                              'mechanism', 'architecture', 'training', 'experiment'):
                 raise ValueError(f'slide {i + 1}: unknown layout {layout!r}')
             if layout == 'cover' or i == 0:
                 end = next((j for j in range(i + 1, len(slides)) if slides[j].get('layout') == 'cover'), len(slides))
                 self.group_start = i + int(layout == 'cover')
                 self.group = [s['layout'] for s in slides[i:end] if s['layout'] != 'cover']
             getattr(self, layout)(sd)
+        if strict_layout and self.warnings:
+            raise ValueError('Layout checks failed:\n' + '\n'.join(self.warnings))
         out.parent.mkdir(parents=True, exist_ok=True)
         self.prs.save(out)
 
@@ -761,6 +1003,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('spec', type=Path, help='deck spec JSON (references/deck-spec.md)')
     parser.add_argument('-o', '--output', type=Path, help='output .pptx (default: spec "output")')
+    parser.add_argument('--strict-layout', action='store_true', help='block saving when layout warnings remain')
     args = parser.parse_args(argv)
     spec = json.loads(args.spec.read_text(encoding='utf-8'))
     base = args.spec.resolve().parent
@@ -768,7 +1011,10 @@ def main(argv: list[str]) -> int:
     if out is None:
         parser.error('give -o or an "output" field in the spec')
     deck = Deck(spec, base)
-    deck.build(out.resolve())
+    try:
+        deck.build(out.resolve(), strict_layout=args.strict_layout)
+    except (KeyError, TypeError, ValueError) as exc:
+        parser.exit(1, f'Build failed: {exc}\n')
     fonts = ', '.join(f'{role}={face}' + ('' if deck.fonts.chosen[role] else ' (not installed)')
                       for role, face in deck.fonts.face.items())
     print(f'Saved {deck.page} slides: {out.resolve()}\nFonts: {fonts}')

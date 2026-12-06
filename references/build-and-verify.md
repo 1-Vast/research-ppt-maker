@@ -6,7 +6,7 @@
 
 **论文与项目页范围检查**：默认模式为 `paper-only`，用户要求结合当前工作，或要求保留已有混合稿的项目区时，使用 `paper-plus-project`，并在单独项目区记录实际实验来源。重点方法与辅助综述的紧凑汇报中，9–11 页预算只计论文部分；具体按 [project-progress-mode.md](project-progress-mode.md)。
 
-**多论文组会先做页数与模型图顺序审查**：按 [journal-club-density-and-figures.md](journal-club-density-and-figures.md) 写 `work/storyboard.json`（每篇 `papers[]` 记录角色、页数、总图的原始来源和核心实验），默认不安排跨论文对照页；明确要求时记录 `cross_paper_comparison_authorized: true` 及 `cross_paper_slides`。运行非阻断预警：
+**多论文组会先做页数与模型图顺序审查**：按 [journal-club-density-and-figures.md](journal-club-density-and-figures.md) 写 `work/storyboard.json`（每篇 `papers[]` 记录角色、页数、总图的原始来源和核心实验），默认不安排跨论文对照页；明确要求时记录 `cross_paper_comparison_authorized: true` 及 `cross_paper_slides`。检查故事板：
 
 ```text
 python "SKILL_DIR/scripts/check_storyboard.py" "OUT/work/storyboard.json"
@@ -20,7 +20,7 @@ python "SKILL_DIR/scripts/check_storyboard.py" "OUT/work/storyboard.json"
 {"mode":"journal-club","papers":[{"name":"论文题名","paper_type":"original-method","role":"primary","budget":7,"available_original_overview":true,"slides":[{"purpose":"cover"},{"purpose":"method-overview","visual":"original-paper-figure","source":"作者·年份·Fig.X及来源路径"},{"purpose":"evidence","experiment_id":"main"}]}]}
 ```
 
-字段及深读/原图例外见 [journal-club-density-and-figures.md](journal-club-density-and-figures.md) 第 5 节。旧的自由格式计划仍可作为内部笔记；若运行检查器，须先整理为该格式。检查器不直接接受构建脚本的 `deck.json`。
+字段及深读/原图例外见 [journal-club-density-and-figures.md](journal-club-density-and-figures.md) 第 5 节。旧的自由格式计划仍可作为内部笔记；若运行检查器，须先整理为该格式。构建规格加入分组字段后可直接检查，见 [科研语义规格](deck-spec.md#科研语义规格与可编辑版式)。结构化科学记录的错误会阻断，页数和取舍提示默认供审查。
 
 制作规格 JSON 后、运行构建脚本前，建议执行语言预警工具：
 
@@ -31,13 +31,14 @@ python "SKILL_DIR/scripts/lint_deck_language.py" "OUT/work/deck.json"
 它只检查部分易出现“审稿腔”、口语化提示和过长句，结果不阻断 PPT 制作；对 PPTX 读取可编辑文字及组合/表格文字，不读取图片内文字和 SmartArt，必须再结合逐页渲染审查；制作前还必须人工审核 [teaching-first-workflow.md](teaching-first-workflow.md) 的领域脉络、总模型图、图证对应和综述类型。出现警告时回到 [chinese-paper-explanation.md](chinese-paper-explanation.md) 人工改写。没有警告也不能说明幻灯片语言自然、机制讲得清楚。
 
 
-**新建论文讲解**先按内容选布局。五种通用布局足够时可用构建脚本（依赖 `python-pptx`、Pillow；PDF 首页渲染需要 PyMuPDF）；复杂总览、机制放大或综述可按 deck-spec 的扩展示例制作可编辑页面，验收要求相同：
+**新建科研讲解**先按内容选布局。构建脚本支持原图、机制图、分支架构、分阶段训练和复合实验证据，也可在同一视觉框架中制作定制页。构建依赖 `python-pptx`、Pillow，PDF 首页渲染需要 PyMuPDF。
 
 ```text
-python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" -o "OUT/主题-完成版.pptx"
+python "SKILL_DIR/scripts/scientific_spec.py" "OUT/work/deck.json"
+python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" --strict-layout -o "OUT/主题-完成版.pptx"
 ```
 
-规格格式见 [deck-spec.md](deck-spec.md)。先写内容计划，再写规格，构建后立即渲染查看；输出里的 `WARNING` 表示首页缺失或文字在 13 pt 下仍放不下，删减对应文字后重建。脚本依赖本机字体文件测量文字，非 Windows 环境找不到字体时会按估算排版，更要逐页看图。
+先核对来源、检查点和派生数字，再审查讲解能否从机制推到实验，最后逐页验收实际投影。发现数值或解释错误，先修规格。出现布局警告时压缩冗词、调布局或拆页后重建。字体缺失时脚本按估算测量文字，使用最终投影字体检查。
 
 **修改已有 PPT 或使用用户模板**时，可用 `python-pptx`、PptxGenJS 或本地 PowerPoint。先查母版、版式、字体和现有页；对原生对象做修改，避免重建破坏动画、嵌入对象或备注；无法保真时说明并保留原件。
 

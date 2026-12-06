@@ -70,6 +70,16 @@ python "SKILL_DIR/scripts/review_deck.py" "OUT/主题-完成版.pptx" --baseline
 
 **此脚本不是语义模型、不是 OCR，也无法识别图片内的论文内容；不能根据“0 个预警”宣布论文讲解通过。**
 
+### 指定页修改的严格保留检查
+
+```text
+python scripts/review_deck.py revised.pptx --baseline original.pptx --allowed-pages 14,15 --strict-preservation --render-dirs work/before-render work/after-render
+```
+
+页码按基线的投影顺序从 1 起算。保持页数和顺序时默认按原页索引与稳定 slide ID 核对。增删或移动时，用 `--page-map 1:1,2:3` 逐项声明所有受保护页面的映射，使用 `--allowed-new-pages 2` 标出获准插入的页。与映射和新增页无关的新版页必须对应获准修改的基线页，删页也属基线修改范围。
+
+检查解析页面包关系，比较页本身、备注、布局、母版、主题、媒体、图表和嵌入数据。严格模式对 XML 重写或资源重命名也报告变化，可据包成员定位源头。优先用局部替换保留未改写的成员。两个渲染目录须来自同一渲染器和尺寸，清单绑定各自原件；受保护页像素变化返回非零。无法渲染时可先单独跑包级检查，交付时说明视觉验证状态。
+
 ## 五、回归检查：1106(1) → 1106(2)
 
 以下为用户提供的两版 20 页 PPT 历史审查结果，本文件未独立复核；拿到对应样本后再核对，不把这些数字当作通用通过阈值：

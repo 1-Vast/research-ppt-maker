@@ -1,0 +1,479 @@
+{
+  "lang": "zh",
+  "output": "../../work/scientific-workflow.pptx",
+  "scope": "project-only",
+  "project_authorized": true,
+  "research": {
+    "evidence": [
+      {
+        "id": "demo",
+        "source": "合成示例 · scientific-workflow/spec.json"
+      }
+    ],
+    "modules": [
+      {
+        "id": "transition",
+        "label": "共享状态更新"
+      }
+    ],
+    "tasks": [
+      {
+        "id": "future",
+        "target": "终点状态",
+        "input": "起点信号",
+        "output": "终点预测",
+        "checkpoint_id": "synthetic-run",
+        "claim_scope": "合成示例",
+        "module_ids": [
+          "transition"
+        ],
+        "training_evidence_ids": [
+          "demo"
+        ]
+      }
+    ],
+    "experiments": [
+      {
+        "dataset": "合成序列",
+        "split": "按序列留出",
+        "training_inputs": "起点和后续状态",
+        "test_inputs": "仅起点",
+        "target": "终点状态",
+        "checkpoint_id": "synthetic-run",
+        "claim_scope": "只演示规格和数值检查",
+        "evidence_ids": [
+          "demo"
+        ],
+        "id": "rollout",
+        "task_id": "future",
+        "question": "中间预测是否降低测试误差？",
+        "protocol": [
+          "读取起点",
+          "预测中态",
+          "预测终态",
+          "比较实测"
+        ],
+        "metric": {
+          "name": "RMSE",
+          "direction": "minimize"
+        },
+        "comparisons": [
+          {
+            "id": "shared",
+            "label": "共享模型",
+            "role": "proposed"
+          },
+          {
+            "id": "baseline",
+            "label": "直接预测",
+            "role": "matched_baseline",
+            "controlled_change": "跳过中间预测并直接估计终态"
+          }
+        ],
+        "results": [
+          {
+            "id": "序列 A",
+            "values": {
+              "shared": "0.52013",
+              "baseline": "0.52019"
+            }
+          },
+          {
+            "id": "序列 B",
+            "values": {
+              "shared": "0.48",
+              "baseline": "0.53"
+            }
+          },
+          {
+            "id": "序列 C",
+            "values": {
+              "shared": "0.51",
+              "baseline": "0.59"
+            }
+          }
+        ],
+        "derived": [
+          {
+            "kind": "best_rows",
+            "method": "shared",
+            "expected": 3,
+            "label": "误差更低的序列"
+          },
+          {
+            "kind": "relative_improvement",
+            "method": "shared",
+            "baseline": "baseline",
+            "expected": "0.0793",
+            "tolerance": "0.0001",
+            "label": "相对误差降幅"
+          }
+        ]
+      },
+      {
+        "dataset": "合成序列",
+        "split": "按序列留出",
+        "training_inputs": "起点和后续状态",
+        "test_inputs": "仅起点",
+        "target": "终点状态",
+        "checkpoint_id": "synthetic-run",
+        "claim_scope": "只演示规格和数值检查",
+        "evidence_ids": [
+          "demo"
+        ],
+        "id": "ratio",
+        "question": "预测量是否接近实测？",
+        "metric": {
+          "name": "比例（%）",
+          "direction": "target_match"
+        },
+        "comparisons": [
+          {
+            "id": "shared",
+            "label": "共享模型",
+            "role": "proposed"
+          },
+          {
+            "id": "baseline",
+            "label": "直接预测",
+            "role": "matched_baseline",
+            "controlled_change": "跳过中间预测并直接估计终态"
+          }
+        ],
+        "results": [
+          {
+            "id": "序列 A",
+            "values": {
+              "shared": 42,
+              "baseline": 51
+            },
+            "target": 43
+          },
+          {
+            "id": "序列 B",
+            "values": {
+              "shared": 61,
+              "baseline": 47
+            },
+            "target": 49
+          }
+        ]
+      },
+      {
+        "dataset": "合成序列",
+        "split": "按序列留出",
+        "training_inputs": "起点和后续状态",
+        "test_inputs": "仅起点",
+        "target": "终点状态",
+        "checkpoint_id": "synthetic-run",
+        "claim_scope": "只演示规格和数值检查",
+        "evidence_ids": [
+          "demo"
+        ],
+        "id": "auc",
+        "question": "能否改进排序？",
+        "metric": {
+          "name": "AUROC",
+          "direction": "maximize"
+        },
+        "comparisons": [
+          {
+            "id": "shared",
+            "label": "共享模型",
+            "role": "proposed"
+          },
+          {
+            "id": "baseline",
+            "label": "直接预测",
+            "role": "matched_baseline",
+            "controlled_change": "跳过中间预测并直接估计终态"
+          }
+        ],
+        "results": [
+          {
+            "id": "序列 A",
+            "values": {
+              "shared": "0.62",
+              "baseline": "0.72"
+            }
+          },
+          {
+            "id": "序列 B",
+            "values": {
+              "shared": "0.81",
+              "baseline": "0.76"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "slides": [
+    {
+      "id": "model-math",
+      "layout": "mechanism",
+      "title": "从当前状态计算离散增量",
+      "science": {
+        "question": "下一次状态怎样得到？",
+        "takeaway": "将当前状态与估计增量相加，得到下一次预测。",
+        "evidence_ids": [
+          "demo"
+        ]
+      },
+      "nodes": [
+        {
+          "id": "input",
+          "label": "当前状态",
+          "col": 0,
+          "row": 0,
+          "kind": "input",
+          "detail": "读入 x 与动作 a"
+        },
+        {
+          "id": "delta",
+          "label": "估计增量",
+          "col": 1,
+          "row": 0,
+          "kind": "operation",
+          "detail": "计算 g(x, a)"
+        },
+        {
+          "id": "out",
+          "label": "下一次状态",
+          "col": 2,
+          "row": 0,
+          "kind": "output",
+          "detail": "将估计增量加回当前状态"
+        }
+      ],
+      "edges": [
+        {
+          "from": "input",
+          "to": "delta",
+          "kind": "flow"
+        },
+        {
+          "from": "delta",
+          "to": "out",
+          "kind": "flow"
+        }
+      ],
+      "formula": {
+        "text": "x_{t+1} = x_{t} + g(x_{t}, a)",
+        "note": "增量由当前状态和动作共同决定。",
+        "symbols": [
+          {
+            "id": "x",
+            "meaning": "状态"
+          },
+          {
+            "id": "g",
+            "meaning": "增量函数"
+          },
+          {
+            "id": "a",
+            "meaning": "动作"
+          },
+          {
+            "id": "t",
+            "meaning": "离散步"
+          }
+        ]
+      },
+      "source": "合成示例 · scientific-workflow/spec.json",
+      "purpose": "mechanism"
+    },
+    {
+      "id": "model",
+      "layout": "architecture",
+      "title": "两个动作共用同一状态转移",
+      "science": {
+        "question": "分支在何处出现？",
+        "takeaway": "同一个模块处理不同动作，分支输出对应各自条件。",
+        "evidence_ids": [
+          "demo"
+        ],
+        "task_ids": [
+          "future"
+        ]
+      },
+      "nodes": [
+        {
+          "id": "initial",
+          "label": "起点信号",
+          "col": 0,
+          "row": 0,
+          "kind": "input"
+        },
+        {
+          "id": "observed",
+          "label": "训练终点",
+          "col": 1,
+          "row": 1,
+          "kind": "input"
+        },
+        {
+          "id": "state",
+          "label": "共享更新",
+          "col": 1,
+          "row": 0,
+          "kind": "operation",
+          "module_id": "transition",
+          "detail": "两条分支共享参数"
+        },
+        {
+          "id": "a",
+          "label": "动作 A 的终点",
+          "col": 2,
+          "row": 0,
+          "kind": "output"
+        },
+        {
+          "id": "b",
+          "label": "动作 B 的终点",
+          "col": 2,
+          "row": 1,
+          "kind": "output"
+        }
+      ],
+      "edges": [
+        {
+          "from": "initial",
+          "to": "state",
+          "kind": "flow"
+        },
+        {
+          "from": "observed",
+          "to": "state",
+          "kind": "supervision"
+        },
+        {
+          "from": "state",
+          "to": "a",
+          "kind": "flow"
+        },
+        {
+          "from": "state",
+          "to": "b",
+          "kind": "flow"
+        }
+      ],
+      "source": "合成示例 · scientific-workflow/spec.json",
+      "purpose": "architecture"
+    },
+    {
+      "id": "training",
+      "layout": "training",
+      "title": "先拟合单步更新，再校准两步预测",
+      "science": {
+        "question": "每阶段学到什么？",
+        "takeaway": "校准阶段沿用单步参数，并在预测中态上继续更新。",
+        "evidence_ids": [
+          "demo"
+        ],
+        "task_ids": [
+          "future"
+        ]
+      },
+      "stages": [
+        {
+          "id": "single",
+          "label": "单步拟合",
+          "data": "合成相邻状态对",
+          "supervision": "下一次实测状态",
+          "updates": "状态转移",
+          "frozen": "输入表示",
+          "module_ids": [
+            "transition"
+          ],
+          "evidence_ids": [
+            "demo"
+          ]
+        },
+        {
+          "id": "multi",
+          "label": "多步校准",
+          "data": "合成三步序列",
+          "supervision": "终点实测状态",
+          "updates": "状态转移",
+          "frozen": "输入表示",
+          "module_ids": [
+            "transition"
+          ],
+          "evidence_ids": [
+            "demo"
+          ],
+          "inherits": [
+            "single"
+          ]
+        }
+      ],
+      "source": "合成示例 · scientific-workflow/spec.json",
+      "purpose": "training"
+    },
+    {
+      "id": "conditional",
+      "layout": "experiment",
+      "purpose": "evidence",
+      "title": "两步预测与直接预测的误差比较",
+      "science": {
+        "question": "两步预测与直接预测的误差比较",
+        "takeaway": "合成数值用于演示评估逻辑",
+        "evidence_ids": [
+          "demo"
+        ],
+        "task_ids": [
+          "future"
+        ]
+      },
+      "panels": [
+        {
+          "experiment_id": "rollout",
+          "view": "bars",
+          "heading": "三条测试序列的平均误差"
+        },
+        {
+          "experiment_id": "rollout",
+          "view": "table",
+          "precision": 5,
+          "heading": "逐序列留出结果",
+          "show_derived": true
+        }
+      ],
+      "boundary": "合成示例，仅用于验证版式与计算。",
+      "source": "合成示例 · scientific-workflow/spec.json"
+    },
+    {
+      "id": "alternative",
+      "layout": "experiment",
+      "purpose": "evidence",
+      "title": "两种指标回答不同评价问题",
+      "science": {
+        "question": "两种指标回答不同评价问题",
+        "takeaway": "合成数值用于演示评估逻辑",
+        "evidence_ids": [
+          "demo"
+        ],
+        "task_ids": [
+          "future"
+        ]
+      },
+      "panels": [
+        {
+          "experiment_id": "ratio",
+          "view": "table",
+          "heading": "比例预测",
+          "precision": 0
+        },
+        {
+          "experiment_id": "auc",
+          "view": "table",
+          "heading": "排序性能",
+          "precision": 2
+        }
+      ],
+      "boundary": "合成示例，仅用于验证版式与计算。",
+      "source": "合成示例 · scientific-workflow/spec.json"
+    }
+  ]
+}
