@@ -42,6 +42,8 @@ python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" --strict-layout -o
 
 原生图表的数据正确不保证导出后端绘图正确。当前内置条形图限定非负指标；负值用原生表格或另行逐值核验的定制图。`target_match` 使用实测参照表，避免把最大比例误画成最好。每轮实际核对数值标签、正负号、条长、图例和方向。
 
+作图前按 [图例与图文讲解](figures-legends-and-explanation.md) 明确要展示的关系、样式含义和文字锚点。机制/架构图的节点色样与边图例共用实际绘图样式，`legend_labels` 只能说明本图使用的类型。旧 `evidence` 条形图也检查类别/数值/高亮身份，提供的 `metric_label` 或 `series` 会可见显示。所有检查仍需结合渲染核对，尤其原论文截图中的图例、误差条与说明。
+
 **修改已有 PPT 或使用用户模板**时，可用 `python-pptx`、PptxGenJS 或本地 PowerPoint。先查母版、版式、字体和现有页；对原生对象做修改，避免重建破坏动画、嵌入对象或备注；无法保真时说明并保留原件。
 
 内容先规划，再实际保存 `.pptx`，不能只输出 Markdown 大纲。资料不足的页面不放虚构数据，必要时明确待补充。
@@ -71,6 +73,8 @@ python "SKILL_DIR/scripts/vision_review.py" --inventory "OUT/work/visual_invento
 两个辅助脚本用于图片/截图/复杂图密集的材料，不强制简单页生成冗余包。OCR 默认只处理图片区域，无 Tesseract 时直接判读截图。OCR 不是权威数据，不保证识别中文；组合图片或错误 bbox 时可用 `--ocr-scope full`，仍须核对页面。
 
 审阅包仅是待填模板，不代表已经看过图。用图像查看工具实际打开 PNG，在 `work/qa.json` 或简短 QA 记录中注明文件、页序、发现及修复状态。
+
+审阅包新增 `visual_encoding_checks`、`text_figure_links` 和 `reading_path_and_figure_contribution`：逐项记录样式、声明含义、实际图中实例，以及主要说明对应哪个面板/行列/节点。直接标签可以代替独立图例；读不清或未定义时记为不确定。模板不自动填“通过”，也不根据隐藏 XML 推断图上不可见的信息。
 
 ## 成品检查
 

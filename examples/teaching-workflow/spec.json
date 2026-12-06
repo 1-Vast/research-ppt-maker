@@ -487,7 +487,13 @@
       ],
       "boundary": "合成教学示例；图中模块与数字不代表真实实验结果。",
       "source": "合成示例 · teaching-workflow/spec.json · 非真实实验",
-      "purpose": "architecture"
+      "purpose": "architecture",
+      "legend_labels": {
+        "flow": "数据或状态传递",
+        "input": "观测与已知条件",
+        "operation": "模型计算",
+        "output": "预测输出"
+      }
     },
     {
       "id": "tasks",

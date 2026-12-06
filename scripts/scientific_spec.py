@@ -301,6 +301,17 @@ def validate_graph(slide, modules, where):
             flow_outputs.add(edge["to"])
         require(edge['from'] != edge['to'], f'{where}: place the feedback target in a separate node')
         used.update((edge["from"], edge["to"]))
+    if 'legend_labels' in slide:
+        labels = slide['legend_labels']
+        require(isinstance(labels, dict), f'{where}: legend_labels must be an object')
+        allowed = {'input', 'operation', 'output', 'flow', 'supervision', 'feedback'}
+        present = {node.get('kind', 'operation') for node in nodes.values()}
+        present.update(edge.get('kind', 'flow') for edge in edges)
+        for kind, label in labels.items():
+            require(kind in allowed, f'{where}: unknown legend encoding {kind!r}')
+            require(kind in present, f'{where}: legend encoding {kind!r} is not used in this diagram')
+            require(isinstance(label, str) and label.strip(),
+                    f'{where}: legend label for {kind!r} must be nonempty text')
     require(used == nodes.keys(), f"{where}: disconnected diagram node")
     declared_inputs = {k for k, node in nodes.items() if node.get('kind') == 'input'}
     declared_outputs = {k for k, node in nodes.items() if node.get('kind') == 'output'}

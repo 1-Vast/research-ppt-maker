@@ -17,6 +17,19 @@ REVIEW_PROMPT = """Inspect the rendered slide image and complete this review.
 Use only what is visible in the screenshot and the structured evidence below.
 Do not infer hidden data or author intent beyond the slide.
 
+For every meaning-bearing colour, line, marker, fill, bracket or size encoding,
+record its visible appearance, stated meaning and one place it is actually used.
+Check the key against the plotted object, including dash pattern and arrowhead.
+Direct labels may replace a separate legend; decorative styling need not have a key.
+Do not infer uncertainty type from a shaded band or significance from a star.
+Unreadable or unstated meanings remain uncertain, even if XML contains a value.
+
+Link each main explanatory statement to a visible panel, row, curve, node or arrow.
+Identify unsupported statements or references to another experiment. Describe the
+reading order and what relationship the figure makes easier to understand; a generic
+image next to unrelated prose is not a successful explanation. Inspect the actual
+screenshot before filling any checks; the empty template is not a passed review.
+
 Return:
 1. layout_summary
 2. visible_text_not_in_xml
@@ -29,6 +42,9 @@ Return:
 9. slide_message_and_evidence_alignment
 10. readability_overlap_and_clipping
 11. redesign_actions
+12. visual_encoding_checks (appearance, stated meaning, visible instance, match/unclear)
+13. text_figure_links (statement, visible anchor, supported/unsupported/unclear)
+14. reading_path_and_figure_contribution
 """
 
 
@@ -44,6 +60,9 @@ RESULT_TEMPLATE = {
     "slide_message_and_evidence_alignment": "",
     "readability_overlap_and_clipping": [],
     "redesign_actions": [],
+    "visual_encoding_checks": [],
+    "text_figure_links": [],
+    "reading_path_and_figure_contribution": "",
 }
 
 

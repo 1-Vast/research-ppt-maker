@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -39,6 +40,21 @@ C = dict(canvas='FAF9F5', panel='F0EEE6', white='FFFFFF', hair='E0DDD3',
          ink='141413', ink2='3D3C38', muted='7A786F', faint='BDB9AE',
          clay='D97757', clay_deep='B5583A', clay_tint='F6E7DE',
          slate='5E7A94', olive='6B7F4E')
+
+# The diagram and its key use the same encodings. These colours describe local
+# relationships, not universal claims such as "blue = prior work".
+GRAPH_EDGES = {
+    'flow': dict(color='slate', dash=None, width=1.25, zh='数据流', en='Data flow'),
+    'supervision': dict(color='clay_deep', dash=MSO_LINE_DASH_STYLE.DASH, width=1.25,
+                        zh='训练监督', en='Supervision'),
+    'feedback': dict(color='olive', dash=MSO_LINE_DASH_STYLE.DASH_DOT, width=1.25,
+                     zh='状态反馈', en='State feedback'),
+}
+GRAPH_NODES = {
+    'input': dict(fill='white', border='hair', zh='输入', en='Input'),
+    'operation': dict(fill='panel', border='hair', zh='计算模块', en='Operation'),
+    'output': dict(fill='clay_tint', border='hair', zh='输出', en='Output'),
+}
 
 FONT_DIRS = [Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts',
              Path(os.environ.get('LOCALAPPDATA', '~')).expanduser() / 'Microsoft/Windows/Fonts',
@@ -717,10 +733,34 @@ class Deck:
                     self.style_run(run, 'sans', size, 'clay_deep' if lit else 'ink2', bold=lit)
         return row_h * (len(rows) + 1)
 
-    def _chart(self, slide, spec, x, y, w, h) -> None:
+    def _chart(self, slide, spec, x, y, w, h, *, show_metric=True) -> None:
+        categories, values = spec.get('categories'), spec.get('values')
+        if not isinstance(categories, (list, tuple)) or not categories or not isinstance(values, (list, tuple)):
+            raise ValueError('chart categories and values must be nonempty lists')
+        if len(categories) != len(values):
+            raise ValueError('chart categories and values must have equal lengths')
+        if any(not isinstance(label, str) or not label.strip() for label in categories):
+            raise ValueError('chart categories must be nonempty text labels')
+        if len({label.strip() for label in categories}) != len(categories):
+            raise ValueError('chart categories must be unique; give each comparison a distinct label')
+        if any(isinstance(value, bool) or not isinstance(value, (int, float, Decimal)) or
+               not math.isfinite(value) for value in values):
+            raise ValueError('chart values must be finite numbers, not booleans')
+        if spec.get('highlight') is not None and spec['highlight'] not in categories:
+            raise ValueError('chart highlight must name an existing category')
+        if spec.get('zero_origin', True) is not True:
+            raise ValueError('built-in bars require a zero origin; use a separately verified chart for another scale')
+        metric_label = spec.get('metric_label', spec.get('series', ''))
+        if not isinstance(metric_label, str):
+            raise ValueError('chart metric_label / series must be text')
         if any(value < 0 for value in spec['values']):
             raise ValueError('the built-in bars renderer supports nonnegative values only; '
                              'use a table or a separately verified signed chart for negative metrics')
+        if show_metric and metric_label.strip():
+            label_h = self.text(slide, x, y, w, f'**{metric_label}**', 13, line=1.18, gap=0)
+            y, h = y + label_h + 0.10, h - label_h - 0.10
+            if h < 0.70:
+                raise ValueError('chart metric label leaves no room for bars; split the exhibit')
         data = CategoryChartData()
         data.categories = spec['categories']
         data.add_series(spec.get('series', ''), spec['values'])
@@ -739,11 +779,12 @@ class Deck:
         axis = chart.category_axis
         axis.reverse_order, axis.major_tick_mark = True, XL_TICK_MARK.NONE
         axis.format.line.color.rgb = rgb('hair')
-        if spec.get('zero_origin'):
-            pad = max(0.01, max(abs(v) for v in spec['values']) * 0.16)
-            low, high = min(0.0, min(spec['values'])), max(0.0, max(spec['values']))
-            chart.value_axis.minimum_scale = low - (pad if low < 0 else 0)
-            chart.value_axis.maximum_scale = high + (pad if high > 0 or low == 0 else 0)
+        # Bar length encodes magnitude. Auto-minimum with a hidden axis can make
+        # 0.8 look several times larger than 0.7, even though data labels are right.
+        high = float(max(spec['values']))
+        pad = max(0.01, high * 0.16)
+        chart.value_axis.minimum_scale = 0.0
+        chart.value_axis.maximum_scale = high + pad
         chart.value_axis.visible = False
         chart.value_axis.has_major_gridlines = False
         chart.font.size, chart.font.color.rgb = Pt(13), rgb('ink2')
@@ -835,22 +876,49 @@ class Deck:
     def architecture(self, sd):
         self._graph(sd, 'architecture')
 
+    def _graph_legend(self, slide, sd, x, y, w, *, draw=True):
+        """Measure and draw only the encodings used in this graph, at readable size."""
+        language = 'en' if self.spec.get('lang') == 'en' else 'zh'
+        labels = sd.get('legend_labels', {})
+        edge_kinds = {edge.get('kind', 'flow') for edge in sd['edges']}
+        node_kinds = {node.get('kind', 'operation') for node in sd['nodes']}
+        items = [(key, style, 'line') for key, style in GRAPH_EDGES.items() if key in edge_kinds]
+        items += [(key, style, 'node') for key, style in GRAPH_NODES.items()
+                  if key in node_kinds and (len(node_kinds) > 1 or key in labels)]
+        sample_w, text_gap, item_gap, row_gap = 0.48, 0.11, 0.32, 0.10
+        size, offset, row_y, row_h = 13, 0.0, 0.0, 0.0
+        for key, style, kind in items:
+            label = labels.get(key, style[language])
+            natural_w = max(sum(self.fonts.width(text, 'sans', bold, size * SCALE[script])
+                                for text, bold, script in runs_of(paragraph))
+                            for paragraph in paras(label)) / 72
+            label_w = min(max(0.25, natural_w / 0.97 + 0.04), min(3.6, w - sample_w - text_gap))
+            item_w = sample_w + text_gap + label_w
+            label_h = self.height(label, size, label_w, line=1.18, gap=0)
+            item_h = max(0.20, label_h)
+            if offset and offset + item_w > w + 0.005:
+                row_y += row_h + row_gap
+                offset, row_h = 0.0, 0.0
+            if draw:
+                sx, sy = x + offset, y + row_y
+                if kind == 'line':
+                    self.line(slide, sx, sy + item_h / 2, sx + sample_w, sy + item_h / 2,
+                              style['color'], style['width'], head=True, dash=style['dash'])
+                else:
+                    self.rect(slide, sx, sy + (item_h - 0.18) / 2, sample_w, 0.18,
+                              fill=style['fill'], line=style['border'])
+                self.text(slide, sx + sample_w + text_gap, sy + (item_h - label_h) / 2,
+                          label_w, label, size, line=1.18, gap=0)
+            offset += item_w + item_gap
+            row_h = max(row_h, item_h)
+        return row_y + row_h
+
     def _graph(self, sd, layout):
         slide, top, bottom, w = self._science_frame(sd, layout)
         nodes = sd['nodes']
-        english = self.spec.get('lang') == 'en'
-        kinds = {
-            'flow': ('slate', 'Data flow' if english else '数据流', None),
-            'supervision': ('clay_deep', 'Supervision' if english else '训练监督', MSO_LINE_DASH_STYLE.DASH),
-            'feedback': ('olive', 'Feedback' if english else '状态反馈', MSO_LINE_DASH_STYLE.DASH_DOT),
-        }
-        x = MX
-        for kind, (color, label, dash) in kinds.items():
-            if any(edge.get('kind', 'flow') == kind for edge in sd['edges']):
-                self.line(slide, x, bottom - 0.16, x + 0.25, bottom - 0.16, color, 1.3, head=True, dash=dash)
-                self.text(slide, x + 0.32, bottom - 0.29, 1.65, label, 13, color=color)
-                x += 2.1
-        bottom -= 0.37
+        legend_h = self._graph_legend(slide, sd, MX, 0, w, draw=False)
+        self._graph_legend(slide, sd, MX, bottom - legend_h, w)
+        bottom -= legend_h + 0.16
         formula, formula_h = None, 0
         if sd.get('formula'):
             spec = sd['formula']
@@ -877,7 +945,8 @@ class Deck:
         drawn_segments, drawn_routes = [], set()
         for edge in sd['edges']:
             kind = edge.get('kind', 'flow')
-            color, _, dash = kinds[kind]
+            style = GRAPH_EDGES[kind]
+            color, dash = style['color'], style['dash']
             x1, y1 = positions[edge['from']]
             x2, y2 = positions[edge['to']]
             if x1 == x2:
@@ -908,11 +977,11 @@ class Deck:
                 if (bx, by, ax, ay) in drawn_segments:
                     self.warn(f"edge {edge['from']} → {edge['to']} overlaps an opposite arrow; use a separate route")
                 drawn_segments.append(segment)
-                self.line(slide, ax, ay, bx, by, color, 1.25, head=j == len(segments) - 1, dash=dash)
+                self.line(slide, ax, ay, bx, by, color, style['width'], head=j == len(segments) - 1, dash=dash)
         for node in nodes:
             x, y = positions[node['id']]
-            color = {'input': 'white', 'operation': 'panel', 'output': 'clay_tint'}[node.get('kind', 'operation')]
-            self.rect(slide, x, y, cell_w, cell_h, fill=color, line='hair')
+            style = GRAPH_NODES[node.get('kind', 'operation')]
+            self.rect(slide, x, y, cell_w, cell_h, fill=style['fill'], line=style['border'])
             detail = node.get('detail', '')
             content = [f"**{node['label']}**"] + ([detail] if detail else [])
             size, h = self.fit(content, cell_w - 0.24, cell_h - 0.17, 15, FLOOR, node['id'], gap=0.18)
@@ -1140,7 +1209,7 @@ class Deck:
                              values=[float(means[k]) for k in keys], highlight=proposed,
                              series=metric['name'], number_format='0' + ('.' + '0' * precision if precision else ''),
                              zero_origin=True)
-                self._chart(slide, chart, x + 0.14, y, pw - 0.28, room)
+                self._chart(slide, chart, x + 0.14, y, pw - 0.28, room, show_metric=False)
             else:
                 columns = [panel.get('row_header', 'Dataset' if english else '数据集')] + [
                     c['label'] for c in exp['comparisons']]
