@@ -1,4 +1,4 @@
 interface:
   display_name: "科研 PPT 制作"
-  short_description: "从论文、项目资料或已有 PPT 制作可编辑科研汇报，讲清机制、训练和证据"
-  default_prompt: "用 $research-ppt-maker 制作可编辑科研 PPT。核查原文和数据，按听众理解顺序安排背景、模型原图、关键机制与实验证据。项目页按本次授权关联架构、训练、任务与实验。使用科研页面规格，制作后逐页渲染检查；局部修改验证指定范围。默认只交付 PPTX。"
+  short_description: "从论文、项目资料或已有 PPT 制作可编辑科研汇报，讲清任务、机制、训练和实验"
+  default_prompt: "用 $research-ppt-maker 制作可编辑科研 PPT，依据来源讲清输入、状态、任务读出、训练与实验的关系，项目内容按本次授权安排，逐页渲染核查，局部修改保护指定范围，默认只交付 PPTX。"

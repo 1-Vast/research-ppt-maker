@@ -1,10 +1,12 @@
 """Check protected PowerPoint slides and their presentation dependencies."""
 import hashlib
 import json
+from copy import deepcopy
+from pathlib import Path
 from zipfile import ZipFile
 
 from lxml import etree
-from PIL import Image, ImageChops
+from PIL import Image
 from pptx import Presentation
 from pptx.oxml.ns import qn
 
@@ -44,30 +46,55 @@ def part_snapshot(part, package, seen, *, skip_siblings=False):
 
 
 def presentation_snapshot(prs, package):
-    settings = {}
-    for tag in ("sldSz", "notesSz", "defaultTextStyle", "embeddedFontLst", "showPr"):
-        node = prs._element.find(qn("p:" + tag))
-        if node is not None:
-            settings[tag] = etree.tostring(node, method="c14n", exclusive=True)
+    # Page and master lists can grow when an authorized page is inserted. The
+    # protected-page closures below check the masters actually used by those
+    # pages. All remaining presentation settings (including root attributes and
+    # extensions) are shared and must not silently change.
+    settings_xml = deepcopy(prs._element)
+    for tag in ("sldIdLst", "sldMasterIdLst", "notesMasterIdLst"):
+        for node in settings_xml.findall(qn("p:" + tag)):
+            settings_xml.remove(node)
+    settings = {"presentation settings": etree.tostring(settings_xml, method="c14n", exclusive=True)}
     rels = []
     for rel in prs.part.rels.values():
-        if not rel.is_external and rel.reltype.rsplit("/", 1)[-1] in {
-            "tableStyles", "presProps", "theme", "font"
-        }:
-            rels.append((rel.rId, rel.reltype, rel.target_ref))
+        if rel.reltype.rsplit("/", 1)[-1] in {"slide", "slideMaster", "notesMaster"}:
+            continue
+        rels.append((rel.rId, rel.reltype, rel.is_external, rel.target_ref))
+        if not rel.is_external:
             part_snapshot(rel.target_part, package, settings)
     settings['presentation relationships'] = tuple(sorted(rels))
+    # Ordinary save metadata and a thumbnail can legitimately change with an
+    # allowed edit. Other package-level dependencies, e.g. custom properties,
+    # can feed document fields and are part of the shared content contract.
+    root_rels = []
+    for rel in prs.part.package._rels.values():
+        if rel.reltype.rsplit("/", 1)[-1] in {
+                "officeDocument", "core-properties", "extended-properties", "thumbnail"}:
+            continue
+        root_rels.append((rel.rId, rel.reltype, rel.is_external, rel.target_ref))
+        if not rel.is_external:
+            part_snapshot(rel.target_part, package, settings)
+    settings['package relationships'] = tuple(sorted(root_rels))
     return settings
 
 
 def load_render_manifest(folder, deck, count):
     data = json.loads((folder / "render_manifest.json").read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Invalid render manifest: {folder}")
     if data.get("sha256") != hashlib.sha256(deck.read_bytes()).hexdigest():
         raise ValueError(f"Stale render manifest: {folder}")
     images = [f"slide-{i:03d}.png" for i in range(1, count + 1)]
     if (data.get("images") != images or data.get("rendered_slides") != count
-            or data.get("expected_slides") != count or not data.get("renderer")):
+            or data.get("expected_slides") != count or not isinstance(data.get("renderer"), str)
+            or not data["renderer"].strip()):
         raise ValueError(f"Incomplete render manifest: {folder}")
+    for name in images:
+        try:
+            with Image.open(folder / name) as rendered:
+                rendered.verify()
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Missing or unreadable rendered page: {folder / name}") from exc
     return data["renderer"]
 
 
@@ -76,13 +103,26 @@ def diff_keys(before, after):
 
 
 def check_preservation(old, new, allowed, *, mapping=None, added=None, renders=None):
+    old, new = Path(old), Path(new)
+    if not isinstance(allowed, (set, frozenset)) or any(type(page) is not int or page < 1 for page in allowed):
+        raise ValueError("Allowed baseline pages must be a set of positive integers")
+    if added is None:
+        added = set()
+    if not isinstance(added, (set, frozenset)) or any(type(page) is not int or page < 1 for page in added):
+        raise ValueError("Allowed new pages must be a set of positive integers")
+    if mapping is not None and (not isinstance(mapping, dict) or any(
+            type(a) is not int or type(b) is not int or min(a, b) < 1 for a, b in mapping.items())):
+        raise ValueError("Page mapping must use positive integer OLD:NEW pairs")
+    if renders is not None:
+        if not isinstance(renders, (tuple, list)) or len(renders) != 2:
+            raise ValueError("Provide both baseline and revised render directories")
+        renders = tuple(Path(folder) for folder in renders)
     baseline, revised = Presentation(old), Presentation(new)
     # Access the relationship list directly. Presentation.slides renames slide parts in memory.
     before_ids = list(baseline._element.get_or_add_sldIdLst())
     after_ids = list(revised._element.get_or_add_sldIdLst())
     before_count, after_count = len(before_ids), len(after_ids)
     before_pages, after_pages = set(range(1, before_count + 1)), set(range(1, after_count + 1))
-    added = added or set()
     if not allowed <= before_pages or not added <= after_pages:
         raise ValueError("Allowed pages exceed the corresponding deck's slide count")
     protected = before_pages - allowed
@@ -118,7 +158,7 @@ def check_preservation(old, new, allowed, *, mapping=None, added=None, renders=N
                 with Image.open(render_old / f"slide-{a:03d}.png") as im1, Image.open(render_new / f"slide-{b:03d}.png") as im2:
                     if im1.size != im2.size:
                         raise ValueError("Protected-page pixel comparison requires the same image dimensions")
-                    if ImageChops.difference(im1.convert("RGB"), im2.convert("RGB")).getbbox():
+                    if im1.convert("RGBA").tobytes() != im2.convert("RGBA").tobytes():
                         changes.append("rendered pixels")
             if changes:
                 issues.append({"baseline_page": a, "revised_page": b, "changed_parts": changes})

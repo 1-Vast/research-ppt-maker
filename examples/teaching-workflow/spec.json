@@ -1,0 +1,796 @@
+{
+  "lang": "zh",
+  "output": "../../work/teaching-workflow.pptx",
+  "scope": "project-only",
+  "project_authorized": true,
+  "research": {
+    "evidence": [
+      {
+        "id": "synthetic",
+        "source": "合成教学数据；无真实研究结论"
+      }
+    ],
+    "modules": [
+      {
+        "id": "encoder",
+        "label": "状态编码器"
+      },
+      {
+        "id": "transition",
+        "label": "共享转移函数"
+      },
+      {
+        "id": "action",
+        "label": "动作编码器"
+      },
+      {
+        "id": "decoder",
+        "label": "连续量读出"
+      },
+      {
+        "id": "fate",
+        "label": "类别概率读出"
+      },
+      {
+        "id": "joint",
+        "label": "联合生成器"
+      }
+    ],
+    "checkpoints": [
+      {
+        "id": "shared-v1",
+        "label": "两步主干",
+        "module_ids": [
+          "encoder",
+          "transition",
+          "action",
+          "decoder"
+        ],
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "stage_id": "multi"
+      },
+      {
+        "id": "joint-v1",
+        "label": "固定主干与类别读出",
+        "module_ids": [
+          "encoder",
+          "transition",
+          "action",
+          "decoder",
+          "fate",
+          "joint"
+        ],
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "stage_id": "heads"
+      }
+    ],
+    "tasks": [
+      {
+        "id": "continuous",
+        "label": "任务 A · 未来连续量",
+        "target": "终点测量向量",
+        "input": "起点观测、动作和时间间隔",
+        "readout": "用连续量读出 D(s) 将预测状态还原为测量向量",
+        "output": "每条轨迹的终点向量",
+        "prediction_unit": "一条独立轨迹",
+        "comparison_unit": "测试轨迹；按轨迹平均误差",
+        "head_training": "1A 重建时学习；后续训练固定",
+        "module_ids": [
+          "encoder",
+          "transition",
+          "action",
+          "decoder"
+        ],
+        "training_evidence_ids": [
+          "synthetic"
+        ],
+        "checkpoint_id": "shared-v1",
+        "claim_scope": "评价终点预测误差"
+      },
+      {
+        "id": "joint-task",
+        "label": "任务 B · 同组联合类别",
+        "target": "同组两个成员的类别组合",
+        "input": "预测状态与训练组参考",
+        "readout": "类别头给四类概率 p；联合生成器加入同组关联",
+        "output": "两个成员的联合类别分布",
+        "prediction_unit": "同组成员对",
+        "comparison_unit": "留出的独立组",
+        "head_training": "2B 拟合类别头与训练组参考",
+        "module_ids": [
+          "encoder",
+          "transition",
+          "action",
+          "fate",
+          "joint"
+        ],
+        "training_evidence_ids": [
+          "synthetic"
+        ],
+        "checkpoint_id": "joint-v1",
+        "claim_scope": "固定 p 后比较联合结构；不等于改进转移"
+      },
+      {
+        "id": "conditional-joint",
+        "label": "同组条件预测",
+        "target": "同一终点其余成员类别",
+        "input": "p、训练组参考与一个真实成员类别",
+        "readout": "保持模型参数固定，按已观测成员更新联合分布的条件概率",
+        "output": "其余成员的条件类别分布",
+        "prediction_unit": "未观测的同组成员",
+        "comparison_unit": "留出组内的剩余成员",
+        "head_training": "2B 拟合类别头与训练组参考",
+        "module_ids": [
+          "encoder",
+          "transition",
+          "action",
+          "fate",
+          "joint"
+        ],
+        "training_evidence_ids": [
+          "synthetic"
+        ],
+        "checkpoint_id": "joint-v1",
+        "claim_scope": "评价新增观测的条件预测价值；不更新主干"
+      }
+    ],
+    "experiments": [
+      {
+        "id": "rollout",
+        "task_id": "continuous",
+        "question": "使用预测中态是否改变终点误差？",
+        "dataset": "合成轨迹集",
+        "split": "按轨迹 ID 留出；三个测试子集",
+        "training_inputs": "三个时间点与动作",
+        "test_inputs": "仅起点与已知动作",
+        "target": "终点向量",
+        "checkpoint_id": "shared-v1",
+        "claim_scope": "合成演示数字；未做显著性检验",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "protocol": [
+          "实测起点",
+          "预测中间态",
+          "继续预测终点",
+          "与实测终点比较"
+        ],
+        "metric": {
+          "name": "RMSE",
+          "direction": "minimize",
+          "meaning": "误差越低，终点向量越接近实测"
+        },
+        "comparisons": [
+          {
+            "id": "two",
+            "label": "两步转移",
+            "role": "proposed"
+          },
+          {
+            "id": "direct",
+            "label": "直接预测",
+            "role": "matched_baseline",
+            "controlled_change": "相同输入与预算，跳过中间态"
+          }
+        ],
+        "results": [
+          {
+            "id": "子集 A",
+            "values": {
+              "two": "0.30004",
+              "direct": "0.30006"
+            }
+          },
+          {
+            "id": "子集 B",
+            "values": {
+              "two": "0.42",
+              "direct": "0.50"
+            }
+          },
+          {
+            "id": "子集 C",
+            "values": {
+              "two": "0.55",
+              "direct": "0.52"
+            }
+          }
+        ],
+        "derived": [
+          {
+            "kind": "best_rows",
+            "method": "two",
+            "label": "数值误差更低",
+            "expected": 2
+          },
+          {
+            "kind": "relative_improvement",
+            "method": "two",
+            "baseline": "direct",
+            "label": "平均误差相对降幅"
+          }
+        ]
+      },
+      {
+        "id": "joint",
+        "task_id": "joint-task",
+        "question": "同组类别关联能否还原？",
+        "dataset": "合成类别组",
+        "split": "按组留出",
+        "training_inputs": "训练组类别与组 ID",
+        "test_inputs": "固定 p 与训练组参考",
+        "target": "成员对类别",
+        "checkpoint_id": "joint-v1",
+        "claim_scope": "合成演示；固定上游概率，比较联合结构",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "metric": {
+          "name": "同类别比例（%）",
+          "direction": "target_match",
+          "meaning": "同类成员对占比；接近实测更好"
+        },
+        "comparisons": [
+          {
+            "id": "dependent",
+            "label": "联合生成",
+            "role": "proposed"
+          },
+          {
+            "id": "independent",
+            "label": "独立生成",
+            "role": "matched_baseline",
+            "controlled_change": "保持 p，只移除组内依赖"
+          }
+        ],
+        "results": [
+          {
+            "id": "组集 A",
+            "values": {
+              "dependent": 42,
+              "independent": 29
+            },
+            "target": 44
+          },
+          {
+            "id": "组集 B",
+            "values": {
+              "dependent": 58,
+              "independent": 37
+            },
+            "target": 56
+          }
+        ],
+        "derived": [
+          {
+            "kind": "difference",
+            "method": "dependent",
+            "baseline": "independent",
+            "label": "平均偏差减少（百分点）",
+            "expected": 15
+          }
+        ]
+      },
+      {
+        "id": "conditional-group",
+        "task_id": "conditional-joint",
+        "question": "观察一个成员有何帮助？",
+        "dataset": "合成类别组",
+        "split": "按组留出",
+        "training_inputs": "同一批训练组",
+        "test_inputs": "p、参考与一个真实类别",
+        "target": "其余成员类别",
+        "checkpoint_id": "joint-v1",
+        "claim_scope": "合成数字；固定模型，仅增加同终点观测",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "metric": {
+          "name": "NLL",
+          "direction": "minimize",
+          "meaning": "其余成员真实类别的负对数似然"
+        },
+        "comparisons": [
+          {
+            "id": "observed",
+            "label": "观测后",
+            "role": "proposed"
+          },
+          {
+            "id": "prior",
+            "label": "无观测",
+            "role": "matched_baseline",
+            "controlled_change": "同一模型，不提供成员观测"
+          }
+        ],
+        "results": [
+          {
+            "id": "组集 A",
+            "values": {
+              "observed": "1.5",
+              "prior": "1.8"
+            }
+          },
+          {
+            "id": "组集 B",
+            "values": {
+              "observed": "1.6",
+              "prior": "2.0"
+            }
+          }
+        ],
+        "derived": [
+          {
+            "kind": "relative_improvement",
+            "method": "observed",
+            "baseline": "prior",
+            "label": "平均 NLL 相对降幅"
+          }
+        ]
+      }
+    ]
+  },
+  "slides": [
+    {
+      "id": "architecture",
+      "layout": "architecture",
+      "title": "共享转移先预测状态，再交给不同任务读出",
+      "science": {
+        "question": "状态转移与下游任务有什么关系？",
+        "takeaway": "状态 s 表示模型内部预测；连续量与联合类别由各自读出生成。",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "task_ids": [
+          "continuous",
+          "joint-task"
+        ],
+        "depends_on": [],
+        "next_slide": "tasks"
+      },
+      "nodes": [
+        {
+          "id": "x",
+          "label": "起点观测 x₀",
+          "kind": "input",
+          "row": 1,
+          "col": 0
+        },
+        {
+          "id": "e",
+          "label": "编码为 s₀",
+          "detail": "状态编码器 E",
+          "module_id": "encoder",
+          "kind": "operation",
+          "row": 1,
+          "col": 1
+        },
+        {
+          "id": "raw-action",
+          "label": "已知动作与间隔",
+          "kind": "input",
+          "row": 2,
+          "col": 0
+        },
+        {
+          "id": "a",
+          "label": "动作编码",
+          "detail": "类别、强度和 Δt",
+          "module_id": "action",
+          "kind": "operation",
+          "row": 2,
+          "col": 1
+        },
+        {
+          "id": "t",
+          "label": "共享状态转移",
+          "detail": "T(s₀, a, Δt) → ŝ₁",
+          "module_id": "transition",
+          "kind": "operation",
+          "row": 1,
+          "col": 2
+        },
+        {
+          "id": "d",
+          "label": "连续量读出",
+          "detail": "D(ŝ₁)",
+          "module_id": "decoder",
+          "kind": "operation",
+          "row": 0,
+          "col": 3
+        },
+        {
+          "id": "out",
+          "label": "预测测量向量",
+          "detail": "任务 A",
+          "kind": "output",
+          "row": 0,
+          "col": 4
+        },
+        {
+          "id": "h",
+          "label": "四类概率 p",
+          "detail": "H(ŝ₁)",
+          "module_id": "fate",
+          "kind": "operation",
+          "row": 2,
+          "col": 3
+        },
+        {
+          "id": "k",
+          "label": "训练组参考",
+          "detail": "只由训练组统计",
+          "kind": "input",
+          "row": 1,
+          "col": 3
+        },
+        {
+          "id": "j",
+          "label": "联合类别分布",
+          "detail": "任务 B · 保持边缘 p",
+          "module_id": "joint",
+          "kind": "output",
+          "row": 2,
+          "col": 4
+        }
+      ],
+      "edges": [
+        {
+          "from": "x",
+          "to": "e",
+          "kind": "flow"
+        },
+        {
+          "from": "e",
+          "to": "t",
+          "kind": "flow"
+        },
+        {
+          "from": "a",
+          "to": "t",
+          "kind": "flow"
+        },
+        {
+          "from": "t",
+          "to": "d",
+          "kind": "flow"
+        },
+        {
+          "from": "d",
+          "to": "out",
+          "kind": "flow"
+        },
+        {
+          "from": "t",
+          "to": "h",
+          "kind": "flow"
+        },
+        {
+          "from": "h",
+          "to": "j",
+          "kind": "flow"
+        },
+        {
+          "from": "k",
+          "to": "j",
+          "kind": "flow"
+        },
+        {
+          "from": "raw-action",
+          "to": "a",
+          "kind": "flow"
+        }
+      ],
+      "boundary": "合成教学示例；图中模块与数字不代表真实实验结果。",
+      "source": "合成示例 · teaching-workflow/spec.json · 非真实实验",
+      "purpose": "architecture"
+    },
+    {
+      "id": "tasks",
+      "layout": "tasks",
+      "title": "两个任务共享预测状态，但输出与评价对象不同",
+      "science": {
+        "question": "状态相同，为什么仍是两个任务？",
+        "takeaway": "任务 A 检验连续量预测；任务 B 固定单体概率后检验组内依赖。",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "task_ids": [
+          "continuous",
+          "joint-task"
+        ],
+        "depends_on": [
+          "architecture"
+        ],
+        "next_slide": "training-one"
+      },
+      "source": "合成示例 · teaching-workflow/spec.json · 非真实实验",
+      "purpose": "tasks"
+    },
+    {
+      "id": "training-one",
+      "layout": "training",
+      "title": "先学会表示观测，再学习动作条件下的状态变化",
+      "science": {
+        "question": "哪些数据约束哪些参数？",
+        "takeaway": "静态重建训练表示；配对时间点才直接监督状态变化。",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "task_ids": [],
+        "depends_on": [
+          "architecture",
+          "tasks"
+        ],
+        "next_slide": "training-two"
+      },
+      "stages": [
+        {
+          "id": "representation",
+          "label": "1A · 学习状态表示",
+          "data": "合成静态向量 x",
+          "module_ids": [
+            "encoder",
+            "decoder"
+          ],
+          "evidence_ids": [
+            "synthetic"
+          ],
+          "inherits": [],
+          "learning": {
+            "input": "实测向量 x",
+            "target": "实测向量 x（自监督）",
+            "loss": "最小化 x̂ 与 x 的均方误差",
+            "sample_unit": "一条静态测量向量",
+            "split_unit": "独立模拟个体 ID",
+            "trainable_module_ids": [
+              "encoder",
+              "decoder"
+            ],
+            "frozen_module_ids": [],
+            "action": {
+              "mode": "none"
+            },
+            "prediction": "经 E 与 D 得到重建向量 x̂"
+          }
+        },
+        {
+          "id": "single",
+          "label": "1B · 学习动作下的变化",
+          "data": "合成相邻时间点配对",
+          "module_ids": [
+            "encoder",
+            "transition",
+            "action",
+            "decoder"
+          ],
+          "evidence_ids": [
+            "synthetic"
+          ],
+          "inherits": [
+            "representation"
+          ],
+          "learning": {
+            "input": "状态 s₀、动作 a、间隔 Δt",
+            "target": "下一时刻实测向量 x₁",
+            "loss": "解码 T 的输出，再与 x₁ 计算均方误差",
+            "sample_unit": "一条独立模拟轨迹",
+            "split_unit": "独立轨迹 ID",
+            "trainable_module_ids": [
+              "transition",
+              "action"
+            ],
+            "frozen_module_ids": [
+              "encoder",
+              "decoder"
+            ],
+            "action": {
+              "mode": "conditioned",
+              "representation": "类别与强度编码为向量",
+              "injection": "与当前状态拼接后输入转移函数"
+            },
+            "rollout": {
+              "mode": "single_step",
+              "state_source": "输入为实测起点的编码",
+              "steps": 1
+            },
+            "prediction": "预测下一状态，再由 D 解码"
+          }
+        }
+      ],
+      "boundary": "示例阶段命名仅为说明；静态快照本身不提供真实时间配对。",
+      "source": "合成示例 · teaching-workflow/spec.json · 非真实实验",
+      "purpose": "training"
+    },
+    {
+      "id": "training-two",
+      "layout": "training",
+      "title": "多步训练约束转移，任务训练学习读出",
+      "science": {
+        "question": "继续训练与增加任务头有什么区别？",
+        "takeaway": "2A 回传两步预测误差；2B 固定主干，只拟合类别与联合参考。",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "task_ids": [
+          "continuous",
+          "joint-task"
+        ],
+        "depends_on": [
+          "training-one"
+        ],
+        "next_slide": "experiment-a"
+      },
+      "stages": [
+        {
+          "id": "multi",
+          "label": "2A · 继续训练两步转移",
+          "data": "合成三时间点配对",
+          "module_ids": [
+            "encoder",
+            "transition",
+            "action",
+            "decoder"
+          ],
+          "evidence_ids": [
+            "synthetic"
+          ],
+          "inherits": [
+            "single"
+          ],
+          "learning": {
+            "input": "起点 s₀ 与连续动作",
+            "target": "真实中间与终点向量",
+            "loss": "两步解码误差的 MSE 之和；两步误差均回传共享转移",
+            "sample_unit": "一条独立模拟轨迹",
+            "split_unit": "独立轨迹 ID",
+            "trainable_module_ids": [
+              "transition",
+              "action"
+            ],
+            "frozen_module_ids": [
+              "encoder",
+              "decoder"
+            ],
+            "action": {
+              "mode": "conditioned",
+              "representation": "类别与强度编码为向量",
+              "injection": "与当前状态拼接后输入转移函数"
+            },
+            "rollout": {
+              "mode": "free_running",
+              "state_source": "第二步读取第一步预测，不能读取真值",
+              "steps": 2
+            },
+            "prediction": "两次共享转移后的解码向量"
+          }
+        },
+        {
+          "id": "heads",
+          "label": "2B · 拟合任务读出",
+          "data": "合成轨迹的类别及组 ID",
+          "module_ids": [
+            "encoder",
+            "transition",
+            "action",
+            "decoder",
+            "fate",
+            "joint"
+          ],
+          "evidence_ids": [
+            "synthetic"
+          ],
+          "inherits": [
+            "multi"
+          ],
+          "learning": {
+            "input": "固定主干输出的终点状态",
+            "target": "实测类别标签与训练组内类别计数",
+            "loss": "类别头用交叉熵；联合参考由计数估计",
+            "sample_unit": "一个带类别标签的模拟组",
+            "split_unit": "独立组 ID",
+            "trainable_module_ids": [
+              "fate",
+              "joint"
+            ],
+            "frozen_module_ids": [
+              "encoder",
+              "transition",
+              "action",
+              "decoder"
+            ],
+            "action": {
+              "mode": "conditioned",
+              "representation": "类别与强度编码为向量",
+              "injection": "与当前状态拼接后输入转移函数"
+            },
+            "prediction": "类别概率 p 与同组联合分布"
+          }
+        }
+      ],
+      "boundary": "全部数据为合成示意；训练组参考不使用测试组标签。",
+      "source": "合成示例 · teaching-workflow/spec.json · 非真实实验",
+      "purpose": "training"
+    },
+    {
+      "id": "experiment-a",
+      "layout": "experiment",
+      "title": "任务 A：两步预测的优势是否跨测试子集一致？",
+      "science": {
+        "question": "两步状态转移是否改善未来预测？",
+        "takeaway": "示意结果为两个子集误差更低；不能把宏平均改进解释成逐组改善。",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "task_ids": [
+          "continuous"
+        ],
+        "depends_on": [
+          "tasks",
+          "training-two"
+        ],
+        "next_slide": "experiment-b"
+      },
+      "panels": [
+        {
+          "experiment_id": "rollout",
+          "view": "bars",
+          "heading": "测试子集等权平均"
+        },
+        {
+          "experiment_id": "rollout",
+          "view": "table",
+          "precision": 3,
+          "heading": "逐子集误差",
+          "show_derived": true
+        }
+      ],
+      "boundary": "合成演示；子集 A 差异极小，数值排名不代表统计显著。",
+      "source": "合成示例 · teaching-workflow/spec.json · 非真实实验",
+      "purpose": "evidence"
+    },
+    {
+      "id": "experiment-b",
+      "layout": "experiment",
+      "title": "任务 B：联合结构与条件观测分别能改善什么？",
+      "science": {
+        "question": "两项对照分别评价哪一种能力？",
+        "takeaway": "固定主干，分别检验成员间依赖与新增观测的条件预测价值。",
+        "evidence_ids": [
+          "synthetic"
+        ],
+        "task_ids": [
+          "joint-task",
+          "conditional-joint"
+        ],
+        "depends_on": [
+          "tasks",
+          "training-two"
+        ]
+      },
+      "panels": [
+        {
+          "experiment_id": "joint",
+          "view": "table",
+          "precision": 1,
+          "heading": "同组关联",
+          "show_derived": true
+        },
+        {
+          "experiment_id": "conditional-group",
+          "view": "table",
+          "precision": 2,
+          "heading": "观测后的条件预测",
+          "show_derived": true
+        }
+      ],
+      "boundary": "合成数字；两项实验固定主干，终点条件更新不等于重新训练状态转移。",
+      "source": "合成示例 · teaching-workflow/spec.json · 非真实实验",
+      "purpose": "evidence"
+    }
+  ]
+}

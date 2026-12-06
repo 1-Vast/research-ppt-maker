@@ -103,11 +103,14 @@ python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" -o "OUT/主题-完
 | --- | --- |
 | `research.evidence[]` | `id`、`source`，写出论文版本及图、表、公式，或项目提交、报告、运行记录的定位 |
 | `research.modules[]` | `id`、`label`，用于架构和训练的共同标识 |
-| `research.tasks[]` | `id`、`target`、`input`、`output`、`checkpoint_id`、`claim_scope`、`module_ids`、`training_evidence_ids` |
+| `research.tasks[]` | `id`、`target`、`input`、`output`、`checkpoint_id`、`claim_scope`、`module_ids`、`training_evidence_ids`；可选 `label`、`readout`、`head_training`、`prediction_unit`、`comparison_unit` |
+| `research.checkpoints[]` | 可选注册表：`id`、`label`、`module_ids`、`evidence_ids`，可用 `stage_id` 指向实际产出阶段；提供注册表后，所有任务和实验的检查点必须可以解析 |
 | `research.experiments[]` | `id`、`question`、`dataset`、`split`、`training_inputs`、`test_inputs`、`target`、`checkpoint_id`、`claim_scope`、`evidence_ids`、`metric`、`comparisons`、`results`；可用 `task_id` 指向同一检查点上的任务 |
-| `slides[]` | 新版式页填 `id`、`layout`、`title`、`science.question`、`science.takeaway`、`science.evidence_ids`；按需要记录 `science.task_ids`、`science.prerequisites`、`science.next_slide`（后续页 ID）与本页 `boundary`。页脚默认从证据来源合并，`source` 可覆盖为精简出处 |
+| `slides[]` | 新版式页填 `id`、`layout`、`title`、`science.question`、`science.takeaway`、`science.evidence_ids`；按需要记录 `science.task_ids`、`science.prerequisites`（前置知识短语）、`science.depends_on`（更早页面的 ID）、`science.next_slide`（后续页 ID）与本页 `boundary`。页脚默认从证据来源合并，`source` 可覆盖为精简出处 |
 
 架构、训练与实验使用稳定 ID 回指相同对象。独立原型用独立的任务或实验记录并标明其检查点。每个实验写清划分单位与留出方式，以及推理时可见的输入。解释同配置对照和消融各改变了什么，指出项目数据与论文证据的出处。
+
+任务的 `readout` 解释如何从模型状态得到预测量；`prediction_unit` 是一次预测针对的对象，`comparison_unit` 是比较或聚合结果的单位。两者不能由“单细胞/群体”标题代替。实验可填 `sample_unit`、`split_unit`、`evaluation_unit`，指标可填 `metric.meaning`；这些信息会显示到实验页。任务 ID 与检查点一致不等于输入/标签语义一致：仍需人工对照 `task.input/output` 与实验 `test_inputs/target`。使用不同输入或目标的派生任务，应建立独立任务记录并说明变化，不能只复用旧 ID。
 
 `metric` 含 `name`（必要时含单位）和 `direction`（`minimize`、`maximize`、`target_match`）。`comparisons[]` 使用 `id`、`label`、`role`（如 `proposed`、`matched_baseline`、`ablation`），每个对照填 `controlled_change`。每行 `results[]` 写 `id`（数据集/队列显示名）、`values`（方法 ID 到原始数值的映射），`target_match` 每行另填实测 `target`。使用数值或十进制字符串保存源精度。等权均值默认开启，指定 `aggregation: "weighted"` 时每行注明正权重 `weight`。可选 `protocol` 保存按顺序显示的步骤短语。
 
@@ -119,8 +122,42 @@ python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" -o "OUT/主题-完
 | --- | --- |
 | `mechanism` / `architecture` | 网格节点、分支箭头、语义图例。节点填 `id`、`label`、`row`（0–2）、`col`（0–4），可填 `detail`、`kind`（`input`、`operation`、`output`）和 `module_id`。边填 `from`、`to` 和 `kind`（`flow`、`supervision`、`feedback`）。数据流从左到右。安排分支时为长连线留出空格，必要时逐线改用自定义图。 |
 | `mechanism` / `architecture` 的 `formula` | `text` 采用 Unicode 和上下标标记，`note` 说明数学作用，`symbols[]` 用 `id` 和 `meaning` 声明变量。脚本检查已声明符号是否出现，逐项回查公式及全部重要符号。分式、积分和矩阵可用经实际渲染验证的原生 PowerPoint 数学对象，或使用可读的矢量公式并标明编辑限制。 |
-| `training` | 1–5 个 `stages[]`，每阶段填 `id`、`label`、`data`、`supervision`、`updates`、`frozen`、`module_ids`、`evidence_ids`。用 `inherits` 引用前置阶段。区分独立训练与参数继承。 |
-| `experiment` | `panels[]` 包含 1–2 个 `experiment_id` 和 `view`（`table`、`bars`），可选 `heading`、`precision`、`show_derived`。同一实验可以并列汇总条形图和逐数据集表，也可各放一项互补实验及其独立协议。表格原生可编辑，按原始值标出每行最优预测，实测目标单列。条形图从零基线度量长度，显示均值并保留嵌入数据。 |
+| `tasks` | 用 `science.task_ids` 选择 1–2 个任务，并为所选任务填写 `readout`。从任务记录生成“输入—转换方式—输出”、单位、模块及读出训练卡片。用 `science.takeaway` 解释两项任务如何联系。 |
+| `training` | 1–5 个 `stages[]`，每阶段填 `id`、`label`、`data`、`module_ids`、`evidence_ids`。用 `inherits` 引用前置阶段。旧规格继续使用 `supervision`、`updates`、`frozen`；新稿推荐下述 `learning`，它替代这三个显示字段，不必重复维护。 |
+| `experiment` | `panels[]` 包含 1–2 个 `experiment_id` 和 `view`（`table`、`bars`），可选 `heading`、`precision`、`show_derived`。同一实验的双面板共享页顶协议，`protocol` 生成为可编辑步骤框；两项实验保留各自协议。表格原生可编辑，按源值标出每行最优预测，实测目标单列。内置条形图仅支持非负值，从零基线度量长度，显示均值并保留嵌入数据。负值指标使用表格或另行验证的有符号图。 |
+
+每个输出和数据分支都须有完整的输入到输出路径；仅参与训练的监督标签可不进入推理数据流。内置图解检查连线穿过第三节点及反向箭头重合，严格模式会阻止保存。它不是自动避障器，复杂残差、环路和交叉连线需调整网格或定制路由。
+
+`precision` 是表格的起始显示精度。若舍入造成并列、打破源值并列或反转排名，构建器会提高至源精度（最多 8 位）。`target_match` 同时计算显示预测与显示实测目标的距离，避免表中高亮与观众看见的距离矛盾；源精度也包含实测目标。8 位仍无法保持排序时显示说明。排名始终使用原始十进制值。高亮只表示该指标下的数值排名，不表示显著性。
+
+### 训练过程 `stages[].learning`
+
+```json
+{
+  "input": "起点状态、动作与时间间隔",
+  "prediction": "两次共享转移和解码给出的预测向量",
+  "target": "中间和终点的实测向量",
+  "loss": "解码两次预测状态，累计与实测量的均方误差",
+  "sample_unit": "一条三时点轨迹",
+  "split_unit": "独立轨迹 ID",
+  "trainable_module_ids": ["transition", "action_encoder"],
+  "frozen_module_ids": ["encoder", "decoder"],
+  "action": {
+    "mode": "conditioned",
+    "representation": "动作类别和强度编码为向量",
+    "injection": "与当前状态拼接后输入转移函数"
+  },
+  "rollout": {
+    "mode": "free_running",
+    "state_source": "下一步读取上一步预测，不读取真实中间状态",
+    "steps": 2
+  }
+}
+```
+
+`prediction` 和 `rollout` 可省略。推荐填写 `prediction` 区分模型产生的预测与 `target` 中真实可获得的监督；例如自监督重建的目标是实测输入 x，模型预测才是 x̂。静态阶段不需要 `rollout`。`action.mode` 为 `none` 时不再填写表示或注入位置。展开模式为 `single_step`、`teacher_forced`、`free_running` 或 `mixed`，`state_source` 明确实际来源；`steps` 可省略，填写时应为正整数。训练与固定模块必须互斥并完整覆盖本阶段 `module_ids`。参数冻结不等于中断经过该模块的梯度，损失说明应与实现对应。
+
+丰富训练卡片每行最多两张；过密时拆成多页，不能省掉动作入口或损失约束来通过排版。参见 [六页完整教学示例](../examples/teaching-workflow/spec.json) 与 [讲解契约](explanation-contracts.md)。示例所有数字均为合成，不是研究证据。
 
 ### 构建前检查
 
@@ -129,6 +166,8 @@ python scripts/scientific_spec.py work/deck.json
 python scripts/check_storyboard.py work/deck.json
 python scripts/build_deck.py work/deck.json --strict-layout
 ```
+
+Linux 环境支持已安装的 Noto CJK 和 DejaVu Math 字体；找不到字体时会使用近似宽度并给出警告，严格排版拒绝基于近似宽度宣称通过。任何平台仍须实际渲染；字体测量不能覆盖 PowerPoint 与不同导出后端的全部差异。
 
 在同一份规格中提供故事板分组时，使用 `papers[].slide_ids`、`project_slide_ids` 和授权后使用的 `cross_paper_slide_ids` 指向顶层页面 ID。纯项目模式默认使用顶层页面，项目页填 `source` 便于范围检查。论文页填 `purpose`，原文总图填 `visual` 和 `source`，单项实验取舍可记录 `experiment_id`。兼容原有嵌套故事板。详见 [组会规范](journal-club-density-and-figures.md)。
 

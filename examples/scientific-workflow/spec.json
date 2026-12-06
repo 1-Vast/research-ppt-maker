@@ -14,6 +14,14 @@
       {
         "id": "transition",
         "label": "共享状态更新"
+      },
+      {
+        "id": "ratio-readout",
+        "label": "比例读出"
+      },
+      {
+        "id": "class-readout",
+        "label": "分类读出"
       }
     ],
     "tasks": [
@@ -26,6 +34,44 @@
         "claim_scope": "合成示例",
         "module_ids": [
           "transition"
+        ],
+        "training_evidence_ids": [
+          "demo"
+        ],
+        "label": "未来连续状态",
+        "readout": "直接把更新后的状态作为预测量",
+        "prediction_unit": "一条序列的终点",
+        "comparison_unit": "独立测试序列"
+      },
+      {
+        "id": "ratio-task",
+        "label": "终点阳性比例",
+        "target": "每组终点阳性比例",
+        "input": "起点信号",
+        "output": "每组终点阳性比例",
+        "readout": "统计预测阳性样本数占该组全部样本数的比例",
+        "checkpoint_id": "synthetic-ratio",
+        "claim_scope": "独立合成指标示例",
+        "module_ids": [
+          "transition",
+          "ratio-readout"
+        ],
+        "training_evidence_ids": [
+          "demo"
+        ]
+      },
+      {
+        "id": "rank-task",
+        "label": "终点阳性分类",
+        "target": "每个样本的阳性分数",
+        "input": "起点信号",
+        "output": "每个样本的阳性分数",
+        "readout": "用训练集终点标签拟合一个二分类头",
+        "checkpoint_id": "synthetic-classifier",
+        "claim_scope": "独立合成指标示例",
+        "module_ids": [
+          "transition",
+          "class-readout"
         ],
         "training_evidence_ids": [
           "demo"
@@ -111,12 +157,12 @@
         ]
       },
       {
-        "dataset": "合成序列",
+        "dataset": "合成分组样本",
         "split": "按序列留出",
-        "training_inputs": "起点和后续状态",
-        "test_inputs": "仅起点",
-        "target": "终点状态",
-        "checkpoint_id": "synthetic-run",
+        "training_inputs": "起点及终点阳性标记",
+        "test_inputs": "仅各组起点",
+        "target": "终点阳性比例",
+        "checkpoint_id": "synthetic-ratio",
         "claim_scope": "只演示规格和数值检查",
         "evidence_ids": [
           "demo"
@@ -125,7 +171,8 @@
         "question": "预测量是否接近实测？",
         "metric": {
           "name": "比例（%）",
-          "direction": "target_match"
+          "direction": "target_match",
+          "meaning": "阳性样本数 / 组内样本数；与实测比例比较"
         },
         "comparisons": [
           {
@@ -157,15 +204,16 @@
             },
             "target": 49
           }
-        ]
+        ],
+        "task_id": "ratio-task"
       },
       {
-        "dataset": "合成序列",
+        "dataset": "合成分类样本",
         "split": "按序列留出",
-        "training_inputs": "起点和后续状态",
-        "test_inputs": "仅起点",
-        "target": "终点状态",
-        "checkpoint_id": "synthetic-run",
+        "training_inputs": "起点及终点阳性标签",
+        "test_inputs": "仅各样本起点",
+        "target": "终点阳性分数",
+        "checkpoint_id": "synthetic-classifier",
         "claim_scope": "只演示规格和数值检查",
         "evidence_ids": [
           "demo"
@@ -174,7 +222,8 @@
         "question": "能否改进排序？",
         "metric": {
           "name": "AUROC",
-          "direction": "maximize"
+          "direction": "maximize",
+          "meaning": "正类为终点阳性，评价预测分数的排序"
         },
         "comparisons": [
           {
@@ -204,7 +253,8 @@
               "baseline": "0.76"
             }
           }
-        ]
+        ],
+        "task_id": "rank-task"
       }
     ]
   },
@@ -225,9 +275,16 @@
           "id": "input",
           "label": "当前状态",
           "col": 0,
-          "row": 0,
+          "row": 1,
           "kind": "input",
-          "detail": "读入 x 与动作 a"
+          "detail": "读入当前状态 x"
+        },
+        {
+          "id": "action-input",
+          "label": "已知动作 a",
+          "col": 0,
+          "row": 0,
+          "kind": "input"
         },
         {
           "id": "delta",
@@ -239,11 +296,11 @@
         },
         {
           "id": "out",
-          "label": "下一次状态",
+          "label": "相加得到下一次状态",
           "col": 2,
-          "row": 0,
+          "row": 1,
           "kind": "output",
-          "detail": "将估计增量加回当前状态"
+          "detail": "复用当前状态，再加上估计增量"
         }
       ],
       "edges": [
@@ -254,6 +311,16 @@
         },
         {
           "from": "delta",
+          "to": "out",
+          "kind": "flow"
+        },
+        {
+          "from": "action-input",
+          "to": "delta",
+          "kind": "flow"
+        },
+        {
+          "from": "input",
           "to": "out",
           "kind": "flow"
         }
@@ -306,6 +373,14 @@
           "kind": "input"
         },
         {
+          "id": "actions",
+          "label": "动作 A / B",
+          "col": 0,
+          "row": 1,
+          "kind": "input",
+          "detail": "分支使用各自动作"
+        },
+        {
           "id": "observed",
           "label": "训练终点",
           "col": 1,
@@ -356,6 +431,11 @@
           "from": "state",
           "to": "b",
           "kind": "flow"
+        },
+        {
+          "from": "actions",
+          "to": "state",
+          "kind": "flow"
         }
       ],
       "source": "合成示例 · scientific-workflow/spec.json",
@@ -380,9 +460,9 @@
           "id": "single",
           "label": "单步拟合",
           "data": "合成相邻状态对",
-          "supervision": "下一次实测状态",
+          "supervision": "下一次实测状态；均方误差",
           "updates": "状态转移",
-          "frozen": "输入表示",
+          "frozen": "无；输入状态直接给定",
           "module_ids": [
             "transition"
           ],
@@ -394,9 +474,9 @@
           "id": "multi",
           "label": "多步校准",
           "data": "合成三步序列",
-          "supervision": "终点实测状态",
+          "supervision": "两步实测状态；逐步均方误差",
           "updates": "状态转移",
-          "frozen": "输入表示",
+          "frozen": "无；输入状态直接给定",
           "module_ids": [
             "transition"
           ],
@@ -450,12 +530,13 @@
       "title": "两种指标回答不同评价问题",
       "science": {
         "question": "两种指标回答不同评价问题",
-        "takeaway": "合成数值用于演示评估逻辑",
+        "takeaway": "比例比较群体组成，AUROC 比较单样本阳性分数的排序。",
         "evidence_ids": [
           "demo"
         ],
         "task_ids": [
-          "future"
+          "ratio-task",
+          "rank-task"
         ]
       },
       "panels": [
@@ -472,7 +553,7 @@
           "precision": 2
         }
       ],
-      "boundary": "合成示例，仅用于验证版式与计算。",
+      "boundary": "合成指标示例，两个读出分别定义；数值不代表真实实验。",
       "source": "合成示例 · scientific-workflow/spec.json"
     }
   ]

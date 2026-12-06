@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Inspect a PPTX for repeated explanations, stale labels and revision scope.
 
-Only emits review candidates. It cannot judge scientific truth or inspect image
-content. Run on final PPTX after rendering and human scientific review.
+Content checks emit review candidates. The optional strict preservation check
+also fails on changes outside the declared revision scope. Neither can judge
+scientific truth. Run on final PPTX after rendering and human scientific review.
 
   python scripts/review_deck.py new.pptx --output report.json
   python scripts/review_deck.py new.pptx --baseline old.pptx --output report.json
@@ -89,7 +90,7 @@ def check_project_scope(prs, scope="paper-only"):
         title = slide.shapes.title
         titles = [title.text.strip()] if title is not None else []
         titles.extend(shape.text.strip() for shape in slide.shapes
-                      if shape.has_text_frame and shape.top < prs.slide_height / 4)
+                      if shape.has_text_frame and shape.top is not None and shape.top < prs.slide_height / 4)
         if any(len(t) <= 32 and "\n" not in t and t.startswith(("项目进展", "项目实验", "项目研究进展"))
                for t in titles):
             issues.append({
@@ -147,7 +148,8 @@ def compare_decks(old, new):
         pic_match = sum(x == y for x, y in zip(pi, pn))
         picture_total += total
         picture_same += pic_match
-        geometry = lambda slide: [(int(s.shape_type), int(s.left), int(s.top), int(s.width), int(s.height)) for s in slide.shapes]
+        geometry = lambda slide: [tuple(None if value is None else int(value) for value in
+                                       (s.shape_type, s.left, s.top, s.width, s.height)) for s in slide.shapes]
         same_layout = geometry(before) == geometry(after)
         if same_layout:
             identical_layout += 1
@@ -194,7 +196,8 @@ def main(argv=None):
     p.add_argument('--page-map', type=page_map, help='explicit OLD:NEW pairs for every protected page')
     p.add_argument('--render-dirs', nargs=2, type=Path, metavar=('BASELINE_RENDER', 'REVISED_RENDER'))
     args = p.parse_args(argv)
-    preservation_options = any((args.allowed_pages, args.allowed_new_pages, args.page_map, args.render_dirs))
+    preservation_options = any(value is not None for value in
+                               (args.allowed_pages, args.allowed_new_pages, args.page_map, args.render_dirs))
     if (args.strict_preservation and not args.baseline) or (preservation_options and not args.strict_preservation):
         p.error('strict preservation requires --baseline and --strict-preservation')
     new = Presentation(args.deck)

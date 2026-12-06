@@ -28,6 +28,7 @@
 - `agents/openai.yaml`：技能展示信息。
 - `examples/flow-matching/`：论文讲解规格与首页图片。
 - `examples/scientific-workflow/`：五页合成示例，包含机制、架构、训练与复合实验证据。
+- `examples/teaching-workflow/`：六页完整讲解示例，串联共享状态、任务读出、动作条件、四阶段训练与实验；数值均为合成。
 - `CHANGELOG.md`：更新记录。
 
 ## 运行环境
@@ -37,6 +38,18 @@
 对中文 PPT 可在构建前运行 `python scripts/lint_deck_language.py OUT/work/deck.json`，检查机械审稿栏目和抽象术语；预警仅供改写参考，不代替读原文和人工审阅。特别建议用本仓库 `references/chinese-paper-explanation.md` 的对照实例验收核心思想、方法和实验页。
 
 运行 `python scripts/build_deck.py examples/scientific-workflow/spec.json --strict-layout` 构建新版式示例。规格、数值与保真改稿命令见 [页面规格](references/deck-spec.md) 和 [改稿闸门](references/revision-gate.md)。
+
+完整教学流程可运行：
+
+```bash
+python scripts/scientific_spec.py examples/teaching-workflow/spec.json
+python scripts/check_storyboard.py examples/teaching-workflow/spec.json --strict
+python scripts/build_deck.py examples/teaching-workflow/spec.json --strict-layout
+python scripts/render_slides.py work/teaching-workflow.pptx --output-dir work/render-teaching
+python -m unittest discover -s tests -v
+```
+
+渲染目录须为空。Linux 构建支持已安装的 Noto CJK / DejaVu Math 字体；缺少测量字体时严格排版会提示失败。新规格兼容已有五类基础布局，可选增加任务卡片、训练过程和检查点注册表。如何把这些信息讲清楚，见 [从架构到实验的讲解契约](references/explanation-contracts.md)。自动检查不会代替论文事实和实验语义复核。
 
 复杂科研图可选使用当前环境可用的科研绘图技能；它们不属于本仓库的运行依赖。没有额外技能时，可用论文原图或可编辑图解继续。
 

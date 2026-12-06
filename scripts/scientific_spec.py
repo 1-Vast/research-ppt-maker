@@ -16,6 +16,11 @@ def fields(record, keys, where):
         require(isinstance(value, str) and value.strip(), f"{where}: missing {key}")
 
 
+def optional_fields(record, keys, where):
+    """A supplied explanation must not disappear silently as an empty value."""
+    fields(record, " ".join(key for key in keys.split() if key in record), where)
+
+
 def ids(values, available, where, required=True):
     require(isinstance(values, list) and (values or not required), f"{where}: expected IDs")
     for value in values:
@@ -46,8 +51,10 @@ def number(value, where):
 
 def result_data(experiment, where):
     """Read raw metric values once and use them for all derived displays."""
+    fields(experiment, "", where)
     metric = experiment.get("metric")
     fields(metric, "name direction", where)
+    optional_fields(metric, "meaning", where + " metric")
     direction = metric["direction"]
     require(direction in ("minimize", "maximize", "target_match"), f"{where}: invalid metric direction")
     comparisons = index(experiment.get("comparisons"), "label role", where + " comparisons", True)
@@ -77,7 +84,9 @@ def result_data(experiment, where):
     means = dict(zip(keys, map(mean, zip(*values))))
     mean_errors = dict(zip(keys, map(mean, zip(*scores)))) if direction == "target_match" else {}
     derived = []
-    for claim in experiment.get("derived", []):
+    claims = experiment.get("derived", [])
+    require(isinstance(claims, list), f"{where}: derived must be a list")
+    for claim in claims:
         fields(claim, "kind method", where + " derived")
         ids([claim["method"]], comparisons, where + " derived method")
         kind, method = claim["kind"], claim["method"]
@@ -107,10 +116,18 @@ def result_data(experiment, where):
 
 def audit_spec(spec, slides):
     """The opt-in research block is shared by the builder and storyboard checker."""
+    require(isinstance(spec, dict), 'spec: expected an object')
     require(isinstance(slides, list), 'slides: expected a list')
+    slide_positions = {}
+    for i, slide in enumerate(slides, 1):
+        fields(slide, "", f"slide {i}")
+        if 'id' in slide:
+            fields(slide, "id", f"slide {i}")
+            require(slide['id'] not in slide_positions, f"slide {i}: repeated slide ID {slide['id']}")
+            slide_positions[slide['id']] = i
     research = spec.get("research")
-    scientific = [(i, s) for i, s in enumerate(slides, 1) if isinstance(s, dict)
-                  and (s.get("layout") in ("mechanism", "architecture", "training", "experiment")
+    scientific = [(i, s) for i, s in enumerate(slides, 1)
+                  if (s.get("layout") in ("mechanism", "architecture", "tasks", "training", "experiment")
                        or "science" in s)]
     if research is None and not scientific:
         return
@@ -122,9 +139,11 @@ def audit_spec(spec, slides):
     for key, task in tasks.items():
         ids(task.get("module_ids"), modules, f"task {key} modules")
         ids(task.get("training_evidence_ids"), evidence, f"task {key} training sources")
+        optional_fields(task, "label readout head_training prediction_unit comparison_unit", f"task {key}")
     for key, experiment in experiments.items():
         where = f"experiment {key}"
         ids(experiment.get("evidence_ids"), evidence, where + " sources")
+        optional_fields(experiment, "sample_unit split_unit evaluation_unit", where)
         task_id = experiment.get("task_id")
         if task_id is not None:
             ids([task_id], tasks, where + " task")
@@ -140,26 +159,46 @@ def audit_spec(spec, slides):
         if slide.get("layout") == "training":
             require(isinstance(slide.get('stages'), list) and 1 <= len(slide['stages']) <= 5,
                     f'slide {i}: expected 1–5 training stages')
-            for key, stage in index(slide.get("stages"), "label data supervision updates frozen", f"slide {i} stages", True).items():
+            for key, stage in index(slide.get("stages"), "label data", f"slide {i} stages", True).items():
                 require(key not in stages, f"slide {i}: repeated stage {key}")
                 parents = stage.get("inherits", [])
                 ids(parents, stages, f"stage {key} inherits", False)
                 ids(stage.get("module_ids"), modules, f"stage {key} modules")
                 ids(stage.get("evidence_ids"), evidence, f"stage {key} sources")
+                if 'learning' in stage:
+                    validate_learning(stage, modules, f"stage {key} learning")
+                else:
+                    fields(stage, 'supervision updates frozen', f'stage {key}')
                 stages[key] = stage
-    slide_positions = {slide['id']: i for i, slide in enumerate(slides, 1)
-                       if isinstance(slide, dict) and isinstance(slide.get('id'), str)}
-    seen = set()
+    if 'checkpoints' in research:
+        checkpoints = index(research['checkpoints'], "label", "checkpoints", True)
+        for key, checkpoint in checkpoints.items():
+            where = f"checkpoint {key}"
+            ids(checkpoint.get('module_ids'), modules, where + ' modules')
+            ids(checkpoint.get('evidence_ids'), evidence, where + ' sources')
+            if 'stage_id' in checkpoint:
+                ids([checkpoint['stage_id']], stages, where + ' stage')
+                produced = set(stages[checkpoint['stage_id']]['module_ids'])
+                require(set(checkpoint['module_ids']) <= produced,
+                        f"{where}: modules absent from producing stage {checkpoint['stage_id']}")
+        for key, task in tasks.items():
+            ids([task['checkpoint_id']], checkpoints, f"task {key} checkpoint")
+            require(set(task['module_ids']) <= set(checkpoints[task['checkpoint_id']]['module_ids']),
+                    f"task {key}: checkpoint does not contain all required modules")
+        for key, experiment in experiments.items():
+            ids([experiment['checkpoint_id']], checkpoints, f"experiment {key} checkpoint")
     for i, slide in scientific:
         where = f"slide {i}"
         fields(slide, "id", where)
-        require(slide["id"] not in seen, f"{where}: repeated slide ID {slide['id']}")
-        seen.add(slide["id"])
         science = slide.get("science")
         fields(science, "question takeaway", where + " science")
         prerequisites = science.get('prerequisites', [])
         require(isinstance(prerequisites, list) and all(isinstance(item, str) and item.strip() for item in prerequisites),
                 f'{where}: prerequisites must be a list of short descriptions')
+        depends_on = science.get('depends_on', [])
+        ids(depends_on, slide_positions, where + ' dependencies', False)
+        require(all(slide_positions[key] < i for key in depends_on),
+                f'{where}: depends_on must refer to earlier slides')
         if 'next_slide' in science:
             ids([science['next_slide']], slide_positions, where + ' next slide')
             require(slide_positions[science['next_slide']] > i, f'{where}: next_slide must be later in the deck')
@@ -167,12 +206,16 @@ def audit_spec(spec, slides):
         ids(science.get("task_ids", []), tasks, where + " tasks", False)
         layout = slide.get("layout")
         if layout in ("mechanism", "architecture"):
-            validate_graph(slide, modules, where)
+            flow_nodes = validate_graph(slide, modules, where)
             if science.get("task_ids"):
-                used = {node.get("module_id") for node in slide["nodes"]}
+                used = {node.get("module_id") for node in slide["nodes"] if node['id'] in flow_nodes}
                 for task_id in science["task_ids"]:
                     require(set(tasks[task_id]["module_ids"]) <= used,
-                            f"{where}: diagram does not identify all modules for task {task_id}")
+                            f"{where}: diagram does not identify all modules on a data path for task {task_id}")
+        elif layout == "tasks":
+            require(1 <= len(science.get('task_ids', [])) <= 2, f'{where}: expected 1–2 tasks')
+            for task_id in science['task_ids']:
+                fields(tasks[task_id], 'readout', f'task {task_id}')
         elif layout == "training":
             used = {module for stage in slide["stages"] for module in stage["module_ids"]}
             for task_id in science.get("task_ids", []):
@@ -190,8 +233,42 @@ def audit_spec(spec, slides):
                 require(panel["view"] in ("table", "bars"), f"{where}: use a table or bars panel")
                 precision = panel.get("precision", 3)
                 require(type(precision) is int and 0 <= precision <= 8, f"{where}: precision must be 0–8")
+                if 'show_derived' in panel:
+                    require(type(panel['show_derived']) is bool, f'{where}: show_derived must be a boolean')
                 require(panel["view"] != "bars" or exp["metric"]["direction"] != "target_match",
                         f"{where}: use a table to show each observed target beside its predictions")
+
+
+def validate_learning(stage, modules, where):
+    """Check explicit parameter roles and the training path, not prose truth."""
+    learning = stage['learning']
+    fields(learning, 'input target loss sample_unit split_unit', where)
+    optional_fields(learning, 'prediction', where)
+    trainable = learning.get('trainable_module_ids')
+    frozen = learning.get('frozen_module_ids')
+    ids(trainable, modules, where + ' trainable modules')
+    ids(frozen, modules, where + ' frozen modules', False)
+    require(not set(trainable) & set(frozen), f'{where}: a module cannot be both trainable and frozen')
+    require(set(trainable) | set(frozen) == set(stage['module_ids']),
+            f'{where}: trainable and frozen modules must partition stage.module_ids')
+    action = learning.get('action')
+    fields(action, 'mode', where + ' action')
+    require(action['mode'] in ('none', 'conditioned'), f'{where}: invalid action mode')
+    if action['mode'] == 'conditioned':
+        fields(action, 'representation injection', where + ' action')
+    else:
+        require(not {'representation', 'injection'} & action.keys(),
+                f'{where}: action mode none contradicts an action representation or injection')
+    if 'rollout' in learning:
+        rollout = learning['rollout']
+        fields(rollout, 'mode state_source', where + ' rollout')
+        require(rollout['mode'] in ('single_step', 'teacher_forced', 'free_running', 'mixed'),
+                f'{where}: invalid rollout mode')
+        if 'steps' in rollout:
+            require(type(rollout['steps']) is int and rollout['steps'] > 0,
+                    f'{where}: rollout steps must be a positive integer')
+            require(rollout['mode'] != 'single_step' or rollout['steps'] == 1,
+                    f'{where}: single_step rollout must have one step')
 
 
 def validate_graph(slide, modules, where):
@@ -209,12 +286,15 @@ def validate_graph(slide, modules, where):
                 f"{where}/{key}: invalid node kind")
         if "module_id" in node:
             ids([node["module_id"]], modules, where + " module")
-    used = set()
+    used, edge_keys = set(), set()
     flow_inputs, flow_outputs = set(), set()
     for edge in edges:
         fields(edge, "from to", where + " edge")
         ids([edge["from"], edge["to"]], nodes, where + " edge endpoints")
         require(edge.get("kind", "flow") in ("flow", "supervision", "feedback"), f"{where}: invalid edge kind")
+        edge_key = (edge['from'], edge['to'], edge.get('kind', 'flow'))
+        require(edge_key not in edge_keys, f'{where}: repeated diagram edge')
+        edge_keys.add(edge_key)
         if edge.get("kind", "flow") == "flow":
             require(nodes[edge["from"]]["col"] < nodes[edge["to"]]["col"], f"{where}: data flow must advance a column")
             flow_inputs.add(edge["from"])
@@ -222,19 +302,31 @@ def validate_graph(slide, modules, where):
         require(edge['from'] != edge['to'], f'{where}: place the feedback target in a separate node')
         used.update((edge["from"], edge["to"]))
     require(used == nodes.keys(), f"{where}: disconnected diagram node")
+    declared_inputs = {k for k, node in nodes.items() if node.get('kind') == 'input'}
+    declared_outputs = {k for k, node in nodes.items() if node.get('kind') == 'output'}
+    require(not declared_inputs & flow_outputs, f'{where}: an input node cannot receive data flow')
     starts = {k for k in flow_inputs - flow_outputs if nodes[k].get('kind') == 'input'}
     reached = set(starts)
     for column in sorted({node['col'] for node in nodes.values()}):
         reached.update(edge['to'] for edge in edges if edge.get('kind', 'flow') == 'flow'
                        and edge['from'] in reached and nodes[edge['from']]['col'] == column)
-    require(any(nodes[k].get('kind') == 'output' for k in reached - flow_inputs),
-            f'{where}: diagram needs a data path from input to output')
+    require(declared_outputs and declared_outputs <= reached,
+            f'{where}: every output needs a data path from an input')
+    require(flow_inputs | flow_outputs <= reached,
+            f'{where}: a data-flow branch is not reachable from an input')
+    reaches_output = set(declared_outputs)
+    for column in sorted({node['col'] for node in nodes.values()}, reverse=True):
+        reaches_output.update(edge['from'] for edge in edges if edge.get('kind', 'flow') == 'flow'
+                              and edge['to'] in reaches_output and nodes[edge['to']]['col'] == column)
+    require(flow_inputs | flow_outputs <= reaches_output,
+            f'{where}: every data-flow branch must reach an output')
     formula = slide.get("formula")
     if formula is not None:
         fields(formula, "text note", where + " formula")
         symbols = index(formula.get("symbols"), "meaning", where + " symbols", True)
         require(all(symbol in formula["text"] for symbol in symbols),
                 f"{where}: a declared symbol does not appear in the equation")
+    return reached & reaches_output
 
 
 def main(argv):
