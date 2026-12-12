@@ -57,6 +57,8 @@ python "SKILL_DIR/scripts/render_slides.py" "input.pptx" --output-dir "OUT/work/
 
 复杂图示同时检查原图和文字。现有提取器主要处理顶层对象，并补取部分 OOXML 文本；组合对象、SmartArt、链接图表、继承格式或嵌入对象可能不完整。`compact` 不保留所有几何信息。页面视觉与 XML 不一致时复核原文件，不据不完整提取断言“没有图”。
 
+渲染清单第 2 版会核对导出前后的 PPTX 哈希并保存每页 PNG 的 SHA256。对照检查要求每张预览图与清单一致，含允许改动的页。旧清单仍可比较像素，但 `render_hashes_verified` 为 false，需重新渲染才能验证预览图来源。
+
 新版渲染器：Windows 先用 PowerPoint 只读导出全部页；不可用时尝试 LibreOffice 导出 PDF 后逐页栅格化。输出按实际页序命名 `slide-001.png`，写 `render_manifest.json`，含源文件 SHA256、页数和后端。使用空输出目录，每轮修改用新子目录，避免旧图混入。
 
 用确切的候选文件路径渲染。目录中有多个 PPT 时按文件名定位。验证 PNG 数量等于交付 PPTX 的实际页数，且 `render_manifest.json` 中的 SHA-256 匹配交付文件。若从候选复制成品，在最终路径再核对哈希。Quick Look 只生成预览，不用于整套验收。隐藏页也属检查范围。LibreOffice 需要可调用的 `soffice` 或安装在常规路径，PDF 栅格化需要 PyMuPDF (`fitz`)。

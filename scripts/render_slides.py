@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +12,8 @@ import sys
 import tempfile
 
 from pptx import Presentation
+
+from slide_preservation import file_sha256
 
 
 def powerpoint(deck: Path, dest: Path, width: int, count: int) -> None:
@@ -28,12 +29,9 @@ def powerpoint(deck: Path, dest: Path, width: int, count: int) -> None:
         for n in range(1, count + 1):
             presentation.Slides(n).Export(str(dest / f'slide-{n:03d}.png'), 'PNG', width, height)
     finally:
-        # This is an isolated application instance; never attach to or close a user session.
-        try:
-            if presentation is not None:
-                presentation.Close()
-        finally:
-            app.Quit()
+        # PowerPoint can share the application with other open presentations.
+        if presentation is not None:
+            presentation.Close()
 
 
 def libreoffice(deck: Path, dest: Path, width: int, count: int) -> None:
@@ -80,6 +78,7 @@ def main(argv: list[str]) -> int:
         parser.error('--width must be at least 320')
     if output.exists() and any(output.iterdir()):
         parser.error('Use an empty output directory to avoid mixing stale renders')
+    source_hash = file_sha256(deck)
     count = len(Presentation(deck).slides)
     if count == 0:
         parser.error('The presentation has no slides')
@@ -98,14 +97,20 @@ def main(argv: list[str]) -> int:
                 from PIL import Image
                 for path in images:
                     with Image.open(path) as im:
+                        if im.format != "PNG":
+                            raise ValueError(f"Invalid slide image: {path.name}")
                         im.verify()
+                hashes = {path.name: file_sha256(path) for path in images}
             except Exception as exc:
                 errors.append(f'{name}: {exc}')
                 continue
+            if file_sha256(deck) != source_hash:
+                sys.stderr.write("Deck changed during rendering. Render the current deck again.\n")
+                return 2
             output.mkdir(parents=True, exist_ok=True)
             for path in images:
                 shutil.copy2(path, output / path.name)
-            manifest = dict(deck=str(deck), sha256=hashlib.sha256(deck.read_bytes()).hexdigest(),
+            manifest = dict(schema_version=2, deck=str(deck), sha256=source_hash, image_sha256=hashes,
                             renderer=name, expected_slides=count, rendered_slides=len(images),
                             images=[path.name for path in images], fallback_errors=errors)
             (output / 'render_manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')

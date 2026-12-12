@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from lxml import etree
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from review_deck import main as review_main
 from slide_preservation import check_preservation
+import render_slides
 
 
 class PreservationContracts(unittest.TestCase):
@@ -119,6 +121,65 @@ class PreservationContracts(unittest.TestCase):
                             expected_slides=2, rendered_slides=2, images=names)
             (folder / 'render_manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
         return folders
+
+    def test_renderer_only_closes_the_presentation_it_opened(self):
+        application = Mock()
+        presentation = application.Presentations.Open.return_value
+        presentation.Slides.Count = 1
+        presentation.PageSetup.SlideWidth = 800
+        presentation.PageSetup.SlideHeight = 600
+        client = Mock()
+        client.DispatchEx.return_value = application
+        with patch.dict(sys.modules, {'win32com': Mock(client=client), 'win32com.client': client}):
+            render_slides.powerpoint(self.old, self.folder, 800, 1)
+        presentation.Close.assert_called_once()
+        application.Quit.assert_not_called()
+
+    def test_shared_media_hashed_once_per_deck_and_changes_reach_every_consumer(self):
+        prs = Presentation(self.old)
+        data = io.BytesIO()
+        Image.new('RGB', (40, 20), 'red').save(data, 'PNG')
+        for slide in prs.slides:
+            slide.shapes.add_picture(data, Inches(1), Inches(3))
+        prs.save(self.old)
+        media = 'ppt/media/image1.png'
+        replacement = io.BytesIO()
+        Image.new('RGB', (40, 20), 'blue').save(replacement, 'PNG')
+        self.rewrite({media: lambda raw: replacement.getvalue()})
+        reads = []
+        original = ZipFile.read
+        def traced(archive, name, *args, **kwargs):
+            if name == media:
+                reads.append(archive)
+            return original(archive, name, *args, **kwargs)
+        with patch.object(ZipFile, 'read', traced):
+            report = check_preservation(self.old, self.new, set())
+        self.assertEqual([i['baseline_page'] for i in report['issues'] if media in i['changed_parts']], [1, 2])
+        self.assertEqual(len(reads), len(set(reads)))
+
+    def test_new_manifests_bind_every_png_including_authorized_slides(self):
+        folders = self.folder / 'first', self.folder / 'second'
+        def draw(deck, dest, width, count):
+            for n in range(1, count + 1):
+                Image.new('RGB', (width, 240), 'white').save(dest / f'slide-{n:03d}.png')
+        with patch.object(render_slides, 'libreoffice', draw), patch.object(render_slides, 'powerpoint', draw):
+            for folder, deck in zip(folders, (self.old, self.new)):
+                self.assertEqual(render_slides.main([str(deck), '--width', '320', '--output-dir', str(folder)]), 0)
+        self.assertTrue(check_preservation(self.old, self.new, {2}, renders=folders)['render_hashes_verified'])
+        Image.new('RGB', (320, 240), 'black').save(folders[1] / 'slide-002.png')
+        with self.assertRaisesRegex(ValueError, 'slide-002.png'):
+            check_preservation(self.old, self.new, {2}, renders=folders)
+
+    def test_changed_source_during_render_never_publishes_a_fresh_manifest(self):
+        out = self.folder / 'renders'
+        def change(deck, dest, width, count):
+            for n in range(1, count + 1):
+                Image.new('RGB', (320, 240), 'white').save(dest / f'slide-{n:03d}.png')
+            with deck.open('ab') as handle:
+                handle.write(b'changed')
+        with patch.object(render_slides, 'powerpoint', change), patch.object(render_slides, 'libreoffice', change):
+            self.assertNotEqual(render_slides.main([str(self.old), '--output-dir', str(out)]), 0)
+        self.assertFalse((out / 'render_manifest.json').exists())
 
     def test_manifest_cannot_claim_a_missing_authorized_page_render(self):
         folders = self.render_dirs()
