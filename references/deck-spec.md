@@ -25,6 +25,8 @@ python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" -o "OUT/主题-完
 
 每页都可用 `eyebrow` 覆盖默认栏目页眉，用 `source` 覆盖本页页脚出处。
 
+只有用户需要讲者备注时才提供 `slides[].speaker_notes`。值为非空的纯文本，可换行。构建器写入对应页的原生备注，未提供时不创建备注。关键数据、条件和结论仍应出现在投影上。局部改稿先遵循原页备注的保留范围。
+
 ## 文字标记
 
 - `**强调**`：加粗；在核心想法、待解决问题、方法导语、本文改变等位置显示为陶土色。
@@ -124,11 +126,20 @@ python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" -o "OUT/主题-完
 | --- | --- |
 | `mechanism` / `architecture` | 网格节点、分支箭头、语义图例。节点填 `id`、`label`、`row`（0–2）、`col`（0–4），可填 `detail`、`kind`（`input`、`operation`、`output`）和 `module_id`。边填 `from`、`to` 和 `kind`（`flow`、`supervision`、`feedback`）。数据流从左到右。安排分支时为长连线留出空格，必要时逐线改用自定义图。 |
 | `mechanism` / `architecture` 的 `formula` | `text` 采用 Unicode 和上下标标记，`note` 说明数学作用，`symbols[]` 用 `id` 和 `meaning` 声明变量。脚本检查已声明符号是否出现，逐项回查公式及全部重要符号。分式、积分和矩阵可用经实际渲染验证的原生 PowerPoint 数学对象，或使用可读的矢量公式并标明编辑限制。 |
+| `walkthrough` | 用同一组输入并排推演两种做法。自动标为示意，沿用 `science` 来源和前置页检查。见[算例推演](#算例推演)。 |
 | `tasks` | 用 `science.task_ids` 选择 1–2 个任务，并为所选任务填写 `readout`。从任务记录生成“输入—转换方式—输出”、单位、模块及读出训练卡片。用 `science.takeaway` 解释两项任务如何联系。 |
 | `training` | 1–5 个 `stages[]`，每阶段填 `id`、`label`、`data`、`module_ids`、`evidence_ids`。用 `inherits` 引用前置阶段。旧规格继续使用 `supervision`、`updates`、`frozen`；新稿推荐下述 `learning`，它替代这三个显示字段，不必重复维护。 |
 | `experiment` | `panels[]` 包含 1–2 个 `experiment_id` 和 `view`（`table`、`bars`），可选 `heading`、`precision`、`show_derived`。同一实验的双面板共享页顶协议，`protocol` 生成为可编辑步骤框；两项实验保留各自协议。表格原生可编辑，按源值标出每行最优预测，实测目标单列。内置条形图仅支持非负值，从零基线度量长度，显示均值并保留嵌入数据。负值指标使用表格或另行验证的有符号图。 |
 
 每个输出和数据分支都须有完整的输入到输出路径；仅参与训练的监督标签可不进入推理数据流。内置图解检查连线穿过第三节点及反向箭头重合，严格模式会阻止保存。它不是自动避障器，复杂残差、环路和交叉连线需调整网格或定制路由。
+
+### 算例推演
+
+使用 `walkthrough` 的[完整四页示例](../examples/masked-pooling/spec.json)包含机制图、一次受控改变、各项贡献和常数输入检查。算例只用于教学。报告真实效果用可核验的实验图或数据表。
+
+- 用 `title` 提问或给本页结论，用 `given` 描述共用的输入、条件和唯一改变项。该字段占用引导语的位置。`left_label` 和 `right_label` 分别标明两种做法。
+- `steps` 有 2–4 行。每行提供非空文本 `name`、`left`、`right`、`why`，将同一中间量的两种取值放在同一行，说明为什么变化或为什么不变。列间保持同一单位、精度与符号。脚本突出首个文字不同行，忽略加粗标记及多余空白。它不会验证代数等价、正确率、因果关系或重算任意表达式，须独立核算。
+- `science.takeaway` 显示在底部，解释这一步怎样改变最终判断。`boundary` 可列适用条件或进一步检验。内容太多时拆分问题，保持每一步都可读。
 
 ### 图例与图文对应
 

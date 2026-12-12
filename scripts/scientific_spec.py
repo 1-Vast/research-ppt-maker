@@ -114,6 +114,13 @@ def result_data(experiment, where):
     return keys, list(rows), values, targets, best, means, derived
 
 
+def first_change(steps):
+    """Ignore emphasis and spacing when locating the first changed cell pair."""
+    def value(text):
+        return ' '.join(text.replace('**', '').split())
+    return next((i for i, step in enumerate(steps) if value(step['left']) != value(step['right'])), None)
+
+
 def audit_spec(spec, slides):
     """The opt-in research block is shared by the builder and storyboard checker."""
     require(isinstance(spec, dict), 'spec: expected an object')
@@ -121,13 +128,14 @@ def audit_spec(spec, slides):
     slide_positions = {}
     for i, slide in enumerate(slides, 1):
         fields(slide, "", f"slide {i}")
+        optional_fields(slide, "speaker_notes", f"slide {i}")
         if 'id' in slide:
             fields(slide, "id", f"slide {i}")
             require(slide['id'] not in slide_positions, f"slide {i}: repeated slide ID {slide['id']}")
             slide_positions[slide['id']] = i
     research = spec.get("research")
     scientific = [(i, s) for i, s in enumerate(slides, 1)
-                  if (s.get("layout") in ("mechanism", "architecture", "tasks", "training", "experiment")
+                  if (s.get("layout") in ("mechanism", "architecture", "tasks", "training", "experiment", "walkthrough")
                        or "science" in s)]
     if research is None and not scientific:
         return
@@ -212,6 +220,17 @@ def audit_spec(spec, slides):
                 for task_id in science["task_ids"]:
                     require(set(tasks[task_id]["module_ids"]) <= used,
                             f"{where}: diagram does not identify all modules on a data path for task {task_id}")
+        elif layout == "walkthrough":
+            fields(slide, "title given left_label right_label", where)
+            require(slide["left_label"].strip() != slide["right_label"].strip(),
+                    f"{where}: distinguish the two alternatives")
+            steps = slide.get("steps")
+            require(isinstance(steps, list) and 2 <= len(steps) <= 4,
+                    f"{where}: expected 2–4 aligned steps")
+            for step in steps:
+                fields(step, "name left right why", where + " step")
+            require(first_change(steps) is not None,
+                    f"{where}: identify the first observable difference")
         elif layout == "tasks":
             require(1 <= len(science.get('task_ids', [])) <= 2, f'{where}: expected 1–2 tasks')
             for task_id in science['task_ids']:

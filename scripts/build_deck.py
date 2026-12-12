@@ -29,7 +29,7 @@ from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
-from scientific_spec import audit_spec, result_data
+from scientific_spec import audit_spec, first_change, result_data
 
 W, H = 13.333, 7.5            # 16:9 canvas in inches
 MX = 0.65                     # side margin
@@ -92,10 +92,10 @@ LABELS = {
 }
 
 for labels, names in zip(LABELS.values(), (
-    ('核心机制', '模型架构', '分阶段训练', '实验结果', '任务定义'),
-    ('Mechanism', 'Architecture', 'Training stages', 'Experiments', 'Tasks'),
+    ('核心机制', '模型架构', '分阶段训练', '实验结果', '任务定义', '算例推演'),
+    ('Mechanism', 'Architecture', 'Training stages', 'Experiments', 'Tasks', 'Worked example'),
 )):
-    for key, name in zip(('mechanism', 'architecture', 'training', 'experiment', 'tasks'), names):
+    for key, name in zip(('mechanism', 'architecture', 'training', 'experiment', 'tasks', 'walkthrough'), names):
         labels[key] = labels['q_' + key] = name
 
 
@@ -870,6 +870,43 @@ class Deck:
             self.text(slide, MX, bottom + 0.17, w, sd['boundary'], size, color='muted')
         return slide, top + h + 0.02, bottom, w
 
+    def walkthrough(self, sd):
+        """Compare one example in two aligned columns and expose the first change."""
+        zh = self.lang_tag == 'zh-CN'
+        prefix = '示意算例' if zh else 'Illustrative example'
+        frame = dict(sd, lede=f"**{prefix}**    {sd['given']}")
+        slide, top, bottom, w = self._science_frame(frame, 'walkthrough')
+        steps = sd['steps']
+        change = first_change(steps)
+        takeaway = sd['science']['takeaway']
+        size, h = self.fit(takeaway, w - .28, .72, 17, 14, 'example takeaway', line=1.3)
+        self.line(slide, MX, bottom - h, MX, bottom, 'clay', 3)
+        self.text(slide, MX + .28, bottom - h, w - .28, takeaway, size, color='ink',
+                  emph='clay_deep', line=1.3)
+        heading = ['步骤' if zh else 'Step', sd['left_label'], sd['right_label'], '原因' if zh else 'Why']
+        widths = [w * ratio for ratio in (.18, .235, .235, .35)]
+        header_h = .49
+        row_h = (bottom - h - .32 - top - header_h) / len(steps)
+        if row_h < .42:
+            self.warn('example has too little space for the steps')
+            return
+        for i, cells in enumerate([heading] + [[s[k] for k in ('name', 'left', 'right', 'why')] for s in steps]):
+            y = top if not i else top + header_h + (i-1)*row_h
+            height = row_h if i else header_h
+            focus = i == change + 1
+            if focus:
+                self.rect(slide, MX, y, w, height, fill='clay_tint')
+            self.line(slide, MX, y+height, MX+w, y+height, 'hair' if i else 'faint')
+            x = MX
+            for j, (value, width) in enumerate(zip(cells, widths)):
+                centered = j in (1, 2)
+                tone = 'clay_deep' if focus and j in (0, 2) else 'ink' if i else 'muted'
+                fs, _ = self.fit(value, width-.24, height-.07, 15 if not i or j == 3 else 17,
+                                 FLOOR, 'example cell', line=1.25)
+                self.text(slide, x+.12, y, width-.24, value, fs, color=tone, bold=not i or (focus and j < 3),
+                          line=1.25, align='c' if centered else 'l', h=height, anchor='m')
+                x += width
+
     def mechanism(self, sd):
         self._graph(sd, 'mechanism')
 
@@ -1232,13 +1269,15 @@ class Deck:
         for i, sd in enumerate(slides):
             layout = sd.get('layout')
             if layout not in ('cover', 'background', 'method', 'innovation', 'evidence',
-                              'mechanism', 'architecture', 'training', 'experiment', 'tasks'):
+                              'mechanism', 'architecture', 'training', 'experiment', 'tasks', 'walkthrough'):
                 raise ValueError(f'slide {i + 1}: unknown layout {layout!r}')
             if layout == 'cover' or i == 0:
                 end = next((j for j in range(i + 1, len(slides)) if slides[j].get('layout') == 'cover'), len(slides))
                 self.group_start = i + int(layout == 'cover')
                 self.group = [s['layout'] for s in slides[i:end] if s['layout'] != 'cover']
             getattr(self, layout)(sd)
+            if 'speaker_notes' in sd:
+                self.prs.slides[-1].notes_slide.notes_text_frame.text = sd['speaker_notes']
         if self.fonts.estimated_roles:
             self.warn('font files unavailable for measurement: ' + ', '.join(sorted(self.fonts.estimated_roles)) +
                       '; install matching fonts before strict layout validation')
