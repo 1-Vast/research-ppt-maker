@@ -15,7 +15,7 @@ description: Research and build editable research PowerPoint decks from a DOI, p
 ## 从理解到构建
 
 1. **核对科学内容。** 按 [论文分析](references/paper-research-and-explanation.md) 确认版本、任务、真实观测、直接前作、实质缺口、核心改变和证据。方法拆到输入、计算、参数、监督、推理时可用信息、输出及作用，核查公式和创新归属。实证结论对应具体协议、指标、对照和边界。理论用条件和论证，综述区分作者的框架与引用研究。按 [讲解工作流](references/teaching-first-workflow.md) 选择叙事。
-2. **规划听众的理解顺序。** 新建或重构时记录逐页问题、前置知识、听众应获得的理解与来源。按 [组会规范](references/journal-club-density-and-figures.md) 分配篇幅。论文封面放原文首页截图，原始方法总图先建立完整数据流，再放大关键计算。任务、训练或实验关系复杂时，按 [讲解契约](references/explanation-contracts.md) 连接架构、任务读出、训练产物与评价；讲明预测单位、真实监督及对照改变的变量。听众容易混淆两种做法时，采用[同一算例的两条路径](references/teaching-first-workflow.md#用同一输入讲清一处区别)。让听众先预测，再看到改变发生在哪一步、如何传到结果，以及何时不成立。只修少量文字或版式时，按具体反馈记录验收。
+2. **规划听众的理解顺序。** 新建或重构时记录逐页问题、前置知识、听众应获得的理解与来源。按 [组会规范](references/journal-club-density-and-figures.md) 分配篇幅。论文封面放原文首页截图，原始方法总图先建立完整数据流，再放大关键计算。任务、训练或实验关系复杂时，按 [讲解契约](references/explanation-contracts.md) 连接架构、任务读出、训练产物与评价；讲明预测单位、真实监督及对照改变的变量。听众容易混淆两种做法时，采用[同一算例的两条路径](references/teaching-first-workflow.md#用同一输入讲清一处区别)。让听众先预测，再看到改变发生在哪一步、如何传到结果，以及何时不成立。需要现场停顿或平均值掩盖组间反转时，用[分步揭示或逐组差值](references/deck-spec.md#先猜再揭示与逐组差值)保留同一组输入及参照。只修少量文字或版式时，按具体反馈记录验收。
 3. **建立规格并审校。** 用 [页面规格](references/deck-spec.md) 的 `research` 和 `slides[].science` 连接来源、模块、任务、训练与实验，复用同一份规格生成图表和派生数值。按 [中文表达](references/chinese-paper-explanation.md) 复写投影文案，定义符号并区分实测、预测与示意。在构建前运行故事板与规格检查，人工回查证据和解释是否完整。科学关键信息缺失时缩小主张或补足来源。
 4. **制作可编辑 PPT。** 按 [视觉规范](references/visual-design.md) 匹配用户模板，默认暖象牙白、陶土强调、衬线标题和克制配色。设计或解释科研图时，按 [图例与图文讲解](references/figures-legends-and-explanation.md) 选择图要显示的关系、定义视觉编码，并让文字指向具体图元；用实际样式解释必要图例，保留原图坐标与图例。优先使用可编辑文本、图形、表格及图表。标准构建支持数学机制、分支架构、任务解释、分阶段训练和复合实验证据；复杂内容按需要自定义并同样复核。定量证据来自原图或可追溯数据，生成插图只用于概念解释。
 

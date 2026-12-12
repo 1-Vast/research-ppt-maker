@@ -129,6 +129,8 @@ def audit_spec(spec, slides):
     for i, slide in enumerate(slides, 1):
         fields(slide, "", f"slide {i}")
         optional_fields(slide, "speaker_notes", f"slide {i}")
+        require("show_steps" not in slide or slide.get("layout") == "walkthrough",
+                f"slide {i}: show_steps is only for worked examples")
         if 'id' in slide:
             fields(slide, "id", f"slide {i}")
             require(slide['id'] not in slide_positions, f"slide {i}: repeated slide ID {slide['id']}")
@@ -221,6 +223,20 @@ def audit_spec(spec, slides):
                     require(set(tasks[task_id]["module_ids"]) <= used,
                             f"{where}: diagram does not identify all modules on a data path for task {task_id}")
         elif layout == "walkthrough":
+            if "show_steps" in slide:
+                answer = slides[i] if i < len(slides) else {}
+                require(answer.get("layout") == "walkthrough" and "show_steps" not in answer
+                        and answer.get("id") and science.get("next_slide") == answer["id"],
+                        f"{where}: link a prediction to the full walkthrough on the next slide")
+                require(slide.get("title") == answer.get("title") and slide.get("boundary") == answer.get("boundary")
+                        and isinstance(answer.get("science"), dict)
+                        and science["evidence_ids"] == answer["science"].get("evidence_ids")
+                        and not any(k in slide for k in ("given", "steps", "left_label", "right_label")),
+                        f"{where}: share a neutral title, boundary and sources, keeping steps only on the answer")
+                require(type(slide["show_steps"]) is int and isinstance(answer.get("steps"), list)
+                        and 1 <= slide["show_steps"] < len(answer["steps"]),
+                        f"{where}: reveal a nonempty proper prefix of the worked steps")
+                continue
             fields(slide, "title given left_label right_label", where)
             require(slide["left_label"].strip() != slide["right_label"].strip(),
                     f"{where}: distinguish the two alternatives")
@@ -249,7 +265,15 @@ def audit_spec(spec, slides):
                 exp = experiments[panel["experiment_id"]]
                 require(not exp.get("task_id") or exp["task_id"] in science.get("task_ids", []),
                         f"{where}: panel references an experiment outside its slide tasks")
-                require(panel["view"] in ("table", "bars"), f"{where}: use a table or bars panel")
+                require(panel["view"] in ("table", "bars", "differences"),
+                        f"{where}: use table, bars or differences")
+                if panel["view"] == "differences":
+                    methods = {c["id"] for c in exp["comparisons"]}
+                    fields(panel, "baseline", where)
+                    require(len(panels) == 1 and 2 <= len(methods) <= 3 and panel["baseline"] in methods,
+                            f"{where}: differences needs one full-width panel, one baseline and 1–2 alternatives")
+                    require(exp["metric"]["direction"] in ("minimize", "maximize"),
+                            f"{where}: show per-row targets with a table")
                 precision = panel.get("precision", 3)
                 require(type(precision) is int and 0 <= precision <= 8, f"{where}: precision must be 0–8")
                 if 'show_derived' in panel:

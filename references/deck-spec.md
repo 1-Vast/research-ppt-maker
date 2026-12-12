@@ -129,11 +129,21 @@ python "SKILL_DIR/scripts/build_deck.py" "OUT/work/deck.json" -o "OUT/主题-完
 | `walkthrough` | 用同一组输入并排推演两种做法。自动标为示意，沿用 `science` 来源和前置页检查。见[算例推演](#算例推演)。 |
 | `tasks` | 用 `science.task_ids` 选择 1–2 个任务，并为所选任务填写 `readout`。从任务记录生成“输入—转换方式—输出”、单位、模块及读出训练卡片。用 `science.takeaway` 解释两项任务如何联系。 |
 | `training` | 1–5 个 `stages[]`，每阶段填 `id`、`label`、`data`、`module_ids`、`evidence_ids`。用 `inherits` 引用前置阶段。旧规格继续使用 `supervision`、`updates`、`frozen`；新稿推荐下述 `learning`，它替代这三个显示字段，不必重复维护。 |
-| `experiment` | `panels[]` 包含 1–2 个 `experiment_id` 和 `view`（`table`、`bars`），可选 `heading`、`precision`、`show_derived`。同一实验的双面板共享页顶协议，`protocol` 生成为可编辑步骤框；两项实验保留各自协议。表格原生可编辑，按源值标出每行最优预测，实测目标单列。内置条形图仅支持非负值，从零基线度量长度，显示均值并保留嵌入数据。负值指标使用表格或另行验证的有符号图。 |
+| `experiment` | `panels[]` 包含 1–2 个 `experiment_id` 和 `view`（`table`、`bars`、`differences`），可选 `heading`、`precision`、`show_derived`。同一实验的双面板共享页顶协议，`protocol` 生成为可编辑步骤框；两项实验保留各自协议。表格原生可编辑，按源值标出每行最优预测，实测目标单列。内置条形图仅支持非负值，从零基线度量长度，显示均值并保留嵌入数据。负值指标使用表格或另行验证的有符号图。 |
 
 每个输出和数据分支都须有完整的输入到输出路径；仅参与训练的监督标签可不进入推理数据流。内置图解检查连线穿过第三节点及反向箭头重合，严格模式会阻止保存。它不是自动避障器，复杂残差、环路和交叉连线需调整网格或定制路由。
 
-### 算例推演
+### 先猜再揭示与逐组差值
+
+[五页机房费用示例](../examples/capacity-replay/spec.json)示范两条请求、派单规则、逐组差异和更换参照。全为合成数据。按需选用下面的功能。
+
+**先猜再揭示。** 在完整的 `walkthrough` 前紧挨着放一页同布局提问页，指定 `show_steps` 为已知的前几行数，至少留一行未揭示。提问页拥有自己的 `id`、`science` 和按需设置的 `speaker_notes`。把 `science.next_slide` 指到答案页，`science.takeaway` 写成观众可用当前数据作答的问题。两页共用相同的中性 `title`、`boundary` 和证据 ID。只在答案页写 `given`、两列标题和 `steps`。两页共享行高与位置，未揭示的单元在提问页不生成。检查标题、页脚和已露出的原因列是否泄题。讲者备注和下一页在文件中仍然可读，做独立理解测试时只提供相应页的投影。
+
+**逐组差值。** `experiment` 页面可使用一个全宽面板，例如 `{"experiment_id":"cost","view":"differences","baseline":"mean","row_header":"机房","precision":0}`。同一实验有一个指定参照和一至两个对照，按原始行顺序显示原值及差值。越小越优时用参照减去对照，越大越优时相反，正数向右。各列共用绝对值最大的差作为量程。计算保留原值的必要小数位，超过八位时先换合适的度量单位。按实测目标接近程度评价的指标用 `table`。条形与文字均可编辑，改数时从同一份规格重建。组合并不自动证明统计配对或显著性，逐行核对可比样本、单位及评价条件。
+
+让读者在投影中先找到一行，核对两个原值和正负号。换一个更强的参照或换一组输入，观察解释是否仍成立。暂时无法解释组间反转时，给出反例和结论范围，不补造原因。
+
+## 算例推演
 
 使用 `walkthrough` 的[完整四页示例](../examples/masked-pooling/spec.json)包含机制图、一次受控改变、各项贡献和常数输入检查。算例只用于教学。报告真实效果用可核验的实验图或数据表。
 

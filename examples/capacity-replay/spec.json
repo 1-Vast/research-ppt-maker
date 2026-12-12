@@ -1,0 +1,130 @@
+{
+  "lang": "zh",
+  "scope": "project-only",
+  "project_authorized": true,
+  "research": {
+    "evidence": [{"id": "replay", "source": "机房容量选择的合成费用回放"}],
+    "experiments": [{
+      "id": "cost",
+      "question": "每个机房的费用都降低了吗？",
+      "dataset": "3 座机房，每座 4 条可比请求",
+      "split": "每次留出一座机房",
+      "training_inputs": "另两座的两种费用",
+      "test_inputs": "派单前信息",
+      "target": "决策费用",
+      "checkpoint_id": "lookup",
+      "claim_scope": "仅限开发回放中的可比请求",
+      "evidence_ids": ["replay"],
+      "metric": {"name": "费用合计（点）", "direction": "minimize"},
+      "comparisons": [
+        {"id": "mean", "label": "平均档位", "role": "baseline", "controlled_change": "按档位选本地或预留"},
+        {"id": "tier", "label": "加服务等级", "role": "proposed"},
+        {"id": "burst", "label": "加尖峰标志", "role": "proposed"}
+      ],
+      "results": [
+        {"id": "Alpha", "values": {"mean": 19, "tier": 9, "burst": 9}},
+        {"id": "Beta", "values": {"mean": 19, "tier": 11, "burst": 11}},
+        {"id": "Gamma", "values": {"mean": 16, "tier": 18, "burst": 10}}
+      ]
+    }]
+  },
+  "slides": [
+    {
+      "layout": "walkthrough",
+      "id": "predict",
+      "title": "两条请求的平均负载相同，应该做同一个选择吗？",
+      "source": "合成算例 · Alpha 机房的两条请求 · 费用越低越好",
+      "show_steps": 3,
+      "science": {
+        "question": "看到回放费用后，哪条请求值得预留？",
+        "takeaway": "两条都预留要付 8 点。如果能分开选，最低要付多少？",
+        "evidence_ids": ["replay"],
+        "next_slide": "decision"
+      },
+      "speaker_notes": "先读横向第一行。决策器只能看到同一个档位。下面两行是事后回放才知道的价格。请听众分开算两笔账，停几秒再翻页。"
+    },
+    {
+      "layout": "walkthrough",
+      "id": "decision",
+      "title": "两条请求的平均负载相同，应该做同一个选择吗？",
+      "source": "合成算例 · Alpha 机房的两条请求 · 费用越低越好",
+      "science": {
+        "question": "只用平均档位，最少多花多少？",
+        "takeaway": "分别选只需 **1 + 4 = 5 点**。单靠档位只能一起选，至少多付 **3 点**。",
+        "evidence_ids": ["replay"],
+        "depends_on": ["predict"],
+        "next_slide": "policy"
+      },
+      "given": "本地处理按实际用量付费。预留的费用固定。每条请求只能选一种。",
+      "left_label": "甲请求",
+      "right_label": "乙请求",
+      "steps": [
+        {"name": "派单前", "left": "平均档位 12", "right": "平均档位 12", "why": "只看档位，两条请求分不开。"},
+        {"name": "本地处理", "left": "1 点", "right": "8 点", "why": "回放同一批请求，实际用量有差异。"},
+        {"name": "预留", "left": "4 点", "right": "4 点", "why": "两种费用都在回放中测量。"},
+        {"name": "逐条选低价", "left": "本地处理 · 1 点", "right": "预留 · 4 点", "why": "这是事后能算出的最低费用。"}
+      ],
+      "speaker_notes": "一起本地处理花 9 点，一起预留花 8 点，逐条知道答案只花 5 点。问题是事前没有账单。还能找什么信号区分两条请求？"
+    },
+    {
+      "layout": "mechanism",
+      "id": "policy",
+      "title": "甲和乙怎样在看到费用前就分开派单？",
+      "source": "合成回放 · 各请求同权 · 相同费用优先本地处理",
+      "science": {
+        "question": "事后费用能在哪一步使用？",
+        "takeaway": "两条请求都在 Alpha 的 12 档。用**过去一小时的尖峰标志**细分，甲为低，乙为高。",
+        "evidence_ids": ["replay"],
+        "depends_on": ["decision"],
+        "next_slide": "compare"
+      },
+      "nodes": [
+        {"id": "history", "kind": "input", "label": "Beta 和 Gamma", "detail": "12 档共 8 条", "col": 0, "row": 0},
+        {"id": "count", "label": "本地总费用", "detail": "低组 5，高组 26", "col": 1, "row": 0},
+        {"id": "rule", "label": "每组预留 16 点", "detail": "低组本地，高组预留", "col": 2, "row": 0},
+        {"id": "now", "kind": "input", "label": "留出 Alpha", "detail": "甲低，乙高", "col": 2, "row": 1},
+        {"id": "apply", "label": "查表派单", "detail": "甲本地，乙预留", "col": 3, "row": 0},
+        {"id": "bill", "kind": "output", "label": "回放计费", "detail": "1 + 4 = 5 点", "col": 4, "row": 0}
+      ],
+      "edges": [{"from":"history","to":"count"},{"from":"count","to":"rule"},{"from":"rule","to":"apply"},{"from":"now","to":"apply"},{"from":"apply","to":"bill"}],
+      "boundary": "13 条中有 1 条的平均档位在其他机房没出现。所有规则只比较其余 12 条。",
+      "speaker_notes": "Beta 与 Gamma 的 12 档有 8 条请求。低组 4 条本地费用是 2、1、1、1，高组是 7、9、7、3。每组若都预留就花 16。由此得到一张查找表，再看 Alpha 机房的两条请求。细分组没见过就退回平均档位。平均档位也没见过的那条请求没有可比决策。"
+    },
+    {
+      "layout": "experiment",
+      "id": "compare",
+      "title": "到了 Gamma，按服务等级派单反而多花 2 点",
+      "source": "合成回放 · 每列均为同一批 12 条请求 · 组内合计，单位为点",
+      "science": {
+        "question": "两种信号在每座机房都有用吗？",
+        "takeaway": "在平均档位内分别按**服务等级**和**尖峰标志**分组。前两座机房效果相同，第三座出现分歧。",
+        "evidence_ids": ["replay"],
+        "depends_on": ["policy"],
+        "next_slide": "reference"
+      },
+      "panels": [{"experiment_id":"cost","view":"differences","baseline":"mean","row_header":"机房","heading":"差值 = 只按平均档位派单的费用 − 加入新信号后的费用","precision":0}],
+      "speaker_notes": "先指零线。向右代表改善，向左代表变差。前两座机房两种规则的账单相同，换到 Gamma 才出现分歧。请听众指出负号对应的两项原始费用。"
+    },
+    {
+      "layout": "walkthrough",
+      "id": "reference",
+      "title": "始终预留只花 48 点，尖峰规则还值多少？",
+      "source": "合成回放 · 12 条可比请求 · 未使用独立确认集",
+      "science": {
+        "question": "为什么说节省 24 点和 18 点都可能对？",
+        "takeaway": "对始终预留，尖峰规则省 **18 点**。三座机房的回放仍无法承诺在新机房也能节省。",
+        "evidence_ids": ["replay"],
+        "depends_on": ["compare"]
+      },
+      "given": "固定同一批请求和同一条尖峰规则，只换参照策略。",
+      "left_label": "按平均档位选",
+      "right_label": "始终预留",
+      "steps": [
+        {"name":"参照总费","left":"19 + 19 + 16 = 54","right":"12 × 4 = 48","why":"始终预留省去按档位选动作的步骤。"},
+        {"name":"尖峰规则","left":"9 + 11 + 10 = 30","right":"9 + 11 + 10 = 30","why":"换参照不会改变尖峰规则的费用。"},
+        {"name":"节省","left":"54 − 30 = 24","right":"48 − 30 = 18","why":"相对哪个方案节省，决定了答案。"}
+      ],
+      "speaker_notes": "若改用总成本 42 点的另一条固定策略，尖峰规则还能节省多少？先让听众回答，再说明是 12 点。真实部署还需要确认当前使用哪条规则。"
+    }
+  ]
+}

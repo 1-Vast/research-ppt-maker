@@ -874,16 +874,27 @@ class Deck:
         """Compare one example in two aligned columns and expose the first change."""
         zh = self.lang_tag == 'zh-CN'
         prefix = '示意算例' if zh else 'Illustrative example'
-        frame = dict(sd, lede=f"**{prefix}**    {sd['given']}")
+        # A prediction reuses the upcoming example. Hidden answers never enter its shapes.
+        slides = self.spec["slides"]
+        pair = [sd]
+        if 'show_steps' in sd:
+            pair = [sd, slides[self.page + 1]]
+        elif self.page and 'show_steps' in slides[self.page - 1]:
+            pair = [slides[self.page - 1], sd]
+        example = pair[-1]
+        frame = dict(sd, lede=f"**{prefix}**    {example['given']}")
         slide, top, bottom, w = self._science_frame(frame, 'walkthrough')
-        steps = sd['steps']
+        steps = example['steps']
         change = first_change(steps)
         takeaway = sd['science']['takeaway']
-        size, h = self.fit(takeaway, w - .28, .72, 17, 14, 'example takeaway', line=1.3)
+        fits = [self.fit(p['science']['takeaway'], w - .28, .72, 17, 14, 'example takeaway', line=1.3)
+                for p in pair]
+        size = fits[0 if 'show_steps' in sd else -1][0]
+        h = max(height for _, height in fits)
         self.line(slide, MX, bottom - h, MX, bottom, 'clay', 3)
         self.text(slide, MX + .28, bottom - h, w - .28, takeaway, size, color='ink',
                   emph='clay_deep', line=1.3)
-        heading = ['步骤' if zh else 'Step', sd['left_label'], sd['right_label'], '原因' if zh else 'Why']
+        heading = ['步骤' if zh else 'Step', example['left_label'], example['right_label'], '原因' if zh else 'Why']
         widths = [w * ratio for ratio in (.18, .235, .235, .35)]
         header_h = .49
         row_h = (bottom - h - .32 - top - header_h) / len(steps)
@@ -893,6 +904,11 @@ class Deck:
         for i, cells in enumerate([heading] + [[s[k] for k in ('name', 'left', 'right', 'why')] for s in steps]):
             y = top if not i else top + header_h + (i-1)*row_h
             height = row_h if i else header_h
+            if i > sd.get('show_steps', len(steps)):
+                if i == sd['show_steps'] + 1:
+                    self.text(slide, MX, y, w, '你会怎样选？' if zh else 'What would you do next?', 17,
+                              color='clay_deep', align='c', h=height, anchor='m')
+                continue
             focus = i == change + 1
             if focus:
                 self.rect(slide, MX, y, w, height, fill='clay_tint')
@@ -1115,6 +1131,55 @@ class Deck:
                 mid = y + card_h / 2
                 self.line(slide, x - 0.25, mid, x, mid, 'olive', 1.25, head=True)
 
+    def _differences(self, slide, panel, exp, names, values, x, y, w, h):
+        """Keep raw values beside signed improvements using a shared symmetric scale."""
+        zh = self.lang_tag == 'zh-CN'
+        methods = exp['comparisons']
+        base = next(i for i, m in enumerate(methods) if m['id'] == panel['baseline'])
+        others = [i for i in range(len(methods)) if i != base]
+        sign = 1 if exp['metric']['direction'] == 'maximize' else -1
+        gains = [[(row[i] - row[base]) * sign for i in others] for row in values]
+        limit = max(abs(g) for row in gains for g in row) or Decimal(1)
+        digits = max(panel.get('precision', 3), max(-v.as_tuple().exponent for r in values for v in r))
+        if digits > 8:
+            raise ValueError('Rescale the metric so paired changes can be shown within eight decimals')
+        fmt = f'.{digits}f'
+        rh = h / (len(names) + 1)
+        if rh < .37:
+            self.warn('paired differences are too dense')
+            return
+        label_w = w * .14
+        bw = w * .14
+        col = (w - label_w - bw) / len(others)
+        def cell(left, row, width, text, tone='ink', bold=False):
+            size, _ = self.fit(text, width-.08, rh-.04, 15, FLOOR, 'difference label',
+                               line=1.15, keep_lines=True)
+            self.text(slide, left+.04, y+row*rh, width-.08, text, size, color=tone, bold=bold,
+                      align='c', h=rh, anchor='m', line=1.15)
+        cell(x, 0, label_w, panel.get('row_header', '分组' if zh else 'Group'), 'muted')
+        cell(x+label_w, 0, bw, methods[base]['label'], bold=True)
+        for r, (name, row) in enumerate(zip(names, values), 1):
+            self.line(slide, x, y+r*rh, x+w, y+r*rh)
+            cell(x, r, label_w, name)
+            cell(x+label_w, r, bw, format(row[base], fmt))
+        for j, index in enumerate(others):
+            left = x + label_w + bw + j*col
+            raw, radius = col*.36, col*.20
+            zero = left+raw+radius+.04
+            self.line(slide, left, y, left, y+h)
+            cell(left, 0, raw, methods[index]['label'], bold=True)
+            cell(zero-radius, 0, radius*2, '变差  0  改善' if zh else 'Worse  0  Better', 'muted')
+            cell(left+col*.78, 0, col*.22, '差值' if zh else 'Gain', 'muted')
+            self.line(slide, zero, y+rh, zero, y+h, 'faint', 1.4)
+            for r, (row, delta) in enumerate(zip(values, gains), 1):
+                cell(left, r, raw, format(row[index], fmt))
+                g = delta[j]
+                tone = 'slate' if g > 0 else 'clay_deep' if g < 0 else 'muted'
+                length = float(abs(g)/limit)*radius
+                if length:
+                    self.rect(slide, zero if g > 0 else zero-length, y+(r+.5)*rh-.08, length, .16, tone)
+                cell(left+col*.78, r, col*.22, format(g, '+'+fmt) if g else format(0, fmt), tone, True)
+
     def experiment(self, sd):
         slide, top, bottom, w = self._science_frame(sd, 'experiment')
         experiments = {e['id']: e for e in self.spec['research']['experiments']}
@@ -1240,7 +1305,9 @@ class Deck:
             if room < 0.7:
                 self.warn(f"{exp['id']} has no room for its result exhibit")
                 continue
-            if panel['view'] == 'bars':
+            if panel['view'] == 'differences':
+                self._differences(slide, panel, exp, names, values, x+.14, y, pw-.28, room)
+            elif panel['view'] == 'bars':
                 proposed = next((c['label'] for c in exp['comparisons'] if c['role'] == 'proposed'), None)
                 chart = dict(categories=[c['label'] for c in exp['comparisons']],
                              values=[float(means[k]) for k in keys], highlight=proposed,
